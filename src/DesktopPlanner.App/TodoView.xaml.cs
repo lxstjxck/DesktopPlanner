@@ -10,6 +10,11 @@ public partial class TodoView : UserControl
     private Point origin;
     private TaskItem? dragged;
     public TodoView() => InitializeComponent();
+    private void ResetCompletionCheck(object sender, RoutedEventArgs e)
+    {
+        if (sender is CheckBox checkbox)
+            checkbox.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.UpdateTarget();
+    }
     private void StopDrag(object sender, MouseButtonEventArgs e) => dragged = null;
     private void StartDrag(object sender, MouseButtonEventArgs e)
     {
@@ -36,7 +41,7 @@ public partial class TodoView : UserControl
     }
     private async void DropTask(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(typeof(TaskItem)) is TaskItem task &&
+        if (IsEnabled && e.Data.GetData(typeof(TaskItem)) is TaskItem task &&
             FindItem(e.OriginalSource as DependencyObject)?.DataContext is TaskItem target && DataContext is PlannerViewModel vm)
         { await vm.ReorderAsync(task.Id, target.Id); e.Handled = true; }
     }
@@ -71,7 +76,15 @@ public partial class TodoView : UserControl
         if (editor.Visibility != Visibility.Visible) return;
         var title = editor.Text.Trim();
         if (editor.DataContext is TaskItem task && title.Length > 0 && title != (editor.Tag as string) && DataContext is PlannerViewModel vm)
-            await vm.RenameAsync(task, title);
+        {
+            editor.Visibility = Visibility.Collapsed;
+            if (!await vm.RenameAsync(task, title))
+            {
+                // Keep the draft available for Enter or a later focus change to retry.
+                editor.Visibility = Visibility.Visible;
+                return;
+            }
+        }
         CloseRename(editor);
     }
     private static void CancelRename(TextBox editor)
@@ -83,14 +96,14 @@ public partial class TodoView : UserControl
     }
     private void EditFromMenu(object sender, RoutedEventArgs e)
     {
-        if (sender is not MenuItem item || item.Parent is not ContextMenu menu || menu.PlacementTarget is not Border target ||
+        if (!IsEnabled || sender is not MenuItem item || item.Parent is not ContextMenu menu || menu.PlacementTarget is not Border target ||
             FindChild<TextBlock>(target) is not { } title) return;
         menu.IsOpen = false;
         StartRename(title);
     }
     private async void DeleteFromMenu(object sender, RoutedEventArgs e)
     {
-        if (sender is not MenuItem item || item.Parent is not ContextMenu menu || menu.PlacementTarget is not Border target ||
+        if (!IsEnabled || sender is not MenuItem item || item.Parent is not ContextMenu menu || menu.PlacementTarget is not Border target ||
             target.DataContext is not TaskItem task || DataContext is not PlannerViewModel vm) return;
         menu.IsOpen = false;
         await vm.DeleteCommand.ExecuteAsync(task);

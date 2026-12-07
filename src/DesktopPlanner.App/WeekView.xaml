@@ -37,7 +37,7 @@
   </Grid>
   </Grid>
  </DockPanel>
- <Border x:Name="EditorOverlay" Visibility="Collapsed" Background="#F0223042" CornerRadius="16" BorderThickness="1" BorderBrush="#708BB7DA"><ContentControl x:Name="EditorHost"/></Border>
+ <Border x:Name="EditorOverlay" Visibility="Collapsed" Background="{StaticResource DialogBackground}" CornerRadius="16" BorderThickness="1" BorderBrush="#708BB7DA"><ContentControl x:Name="EditorHost"/></Border>
  </Grid>
 </UserControl>
 

@@ -11,11 +11,18 @@ public sealed class PlannerViewModel : ObservableObject
     public CalendarViewModel Calendar { get; }
     public MonthTrackerViewModel MonthTracker { get; }
     public NotePagesViewModel Notes { get; }
-    private string newTitle = "", status = "Все изменения сохраняются автоматически";
+    private string newTitle = "";
+    private readonly Dictionary<(WidgetType Widget, string Operation, Guid? Item), string> saveErrors = [];
+    private readonly HashSet<Task> pending = [];
+    private readonly HashSet<Task> pendingRenames = [];
+    private readonly SemaphoreSlim reorderGate = new(1, 1);
     public ObservableCollection<TaskItem> Todo { get; } = [];
     public ObservableCollection<TaskItem> Completed { get; } = [];
     public string NewTitle { get => newTitle; set => SetProperty(ref newTitle, value); }
-    public string Status { get => status; private set => SetProperty(ref status, value); }
+    public bool HasTodoSaveError => TodoSaveError is not null;
+    public bool HasCompletedSaveError => CompletedSaveError is not null;
+    public string? TodoSaveError => GetSaveError(WidgetType.Todo);
+    public string? CompletedSaveError => GetSaveError(WidgetType.Completed);
     public IAsyncRelayCommand AddCommand { get; }
     public IAsyncRelayCommand<TaskItem> CompleteCommand { get; }
     public IAsyncRelayCommand<TaskItem> RestoreCommand { get; }
@@ -25,56 +32,152 @@ public sealed class PlannerViewModel : ObservableObject
     {
         this.service = service; Calendar = calendar; MonthTracker = monthTracker; Calendar.CalendarChanged += RefreshAsync;
         Notes = new NotePagesViewModel(service);
-        AddCommand = new AsyncRelayCommand(() => Guard(async () => { var title = NewTitle; await service.AddAsync(title); if (NewTitle == title) NewTitle = ""; await RefreshAsync(); }));
-        CompleteCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, service.CompleteAsync));
-        RestoreCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, service.RestoreAsync));
-        DeleteCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, service.DeleteAsync));
-        ShowInCalendarCommand = new AsyncRelayCommand<TaskItem>(task => Guard(async () =>
+        AddCommand = new AsyncRelayCommand(() => TrackAsync(async () =>
         {
-            if (task is null) return;
-            var current = (await service.GetTasksAsync()).FirstOrDefault(t => t.Id == task.Id);
-            if (current?.CalendarEventId is null || current.ScheduledStart is null || current.IsCompleted)
-            { await RefreshAsync(); Status = "Задача больше не запланирована в календаре"; return; }
-            await Calendar.ShowTaskAsync(current);
+            var title = NewTitle;
+            if (string.IsNullOrWhiteSpace(title)) return;
+            await SaveAsync(WidgetType.Todo, "добавить задачу", null, async () =>
+            {
+                await service.AddAsync(title);
+                if (NewTitle == title) NewTitle = "";
+            });
+        }));
+        CompleteCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, WidgetType.Todo, "завершить задачу", service.CompleteAsync));
+        RestoreCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, WidgetType.Completed, "вернуть задачу", service.RestoreAsync));
+        DeleteCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, t?.IsCompleted == true ? WidgetType.Completed : WidgetType.Todo,
+            "удалить задачу", service.DeleteAsync, deleting: true));
+        ShowInCalendarCommand = new AsyncRelayCommand<TaskItem>(task => TrackAsync(async () =>
+        {
+            try
+            {
+                if (task is null) return;
+                var current = (await service.GetTasksAsync()).FirstOrDefault(t => t.Id == task.Id);
+                if (current?.CalendarEventId is null || current.ScheduledStart is null || current.IsCompleted)
+                { await RefreshAsync(); return; }
+                await Calendar.ShowTaskAsync(current);
+            }
+            catch (Exception ex) { Serilog.Log.Error(ex, "Unable to show task in calendar"); }
         }), task => task?.CalendarEventId is not null && task.ScheduledStart is not null && !task.IsCompleted);
     }
+
     public async Task LoadAsync() { await Notes.LoadAsync(); await RefreshAsync(); await Calendar.LoadAsync(); await MonthTracker.LoadAsync(); }
-    public async Task ResetDataAsync()
+
+    // The dispatcher disables input before calling this barrier.
+    internal async Task DrainAsync(IEnumerable<MonthTrackerViewModel> trackers)
     {
-        // The app disables input and drains pending commands before resetting.
+        await FinishRenamesAsync();
+        while (pending.Count > 0)
+        {
+            await Task.WhenAll(pending.ToArray());
+            // A waiter's dispatcher continuation can run before the queue's cleanup continuation.
+            pending.RemoveWhere(task => task.IsCompleted);
+        }
+        await Calendar.WhenIdleAsync();
+        foreach (var tracker in trackers) await tracker.WhenIdleAsync();
+    }
+
+    internal async Task ResetDataAsync(IEnumerable<MonthTrackerViewModel> trackers)
+    {
+        await DrainAsync(trackers);
         await Notes.ResetAsync();
         Todo.Clear(); Completed.Clear(); NewTitle = "";
         Calendar.ClearAfterReset();
-        MonthTracker.ClearAfterReset();
-        Status = "Все данные удалены";
+        foreach (var tracker in trackers) tracker.ClearAfterReset();
+        saveErrors.Clear();
+        NotifySaveErrors();
     }
-    private async Task Mutate(TaskItem? task, Func<TaskItem, Task> operation)
-    { if (task is not null) await Guard(async () => { await operation(task); await RefreshAsync(); await Calendar.RefreshAsync(); }); }
-    private async Task Guard(Func<Task> action)
+
+    internal void EnsureWritesSucceeded()
     {
-        try { await action(); Status = "Сохранено"; }
-        catch (Exception ex) { Serilog.Log.Error(ex, "Planner operation failed"); Status = "Ошибка сохранения: " + ex.Message; }
+        if (saveErrors.Count != 0)
+            throw new InvalidOperationException("Повторите действия с ошибками в виджетах задач.");
     }
-    private readonly List<Task> pendingRenames = [];
-    public async Task RenameAsync(TaskItem task, string title)
+
+    private Task Mutate(TaskItem? task, WidgetType widget, string operation, Func<TaskItem, Task> write, bool deleting = false)
+        => task is null ? Task.CompletedTask : TrackAsync(() => SaveAsync(widget, operation, task.Id,
+            () => write(CopyTask(task)), refreshCalendar: true, deleting: deleting));
+
+    private async Task<bool> SaveAsync(WidgetType widget, string operation, Guid? id, Func<Task> write,
+        bool refreshCalendar = false, bool deleting = false)
     {
-        var write = Guard(async () => { await service.RenameAsync(task, title); await RefreshAsync(); await Calendar.RefreshAsync(); });
-        pendingRenames.Add(write);
+        var key = (widget, operation, id);
+        try { await write(); }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Planner write failed");
+            saveErrors[key] = $"Не удалось {operation}. Повторите действие.";
+            NotifySaveErrors();
+            return false;
+        }
+
+        if (deleting)
+        {
+            foreach (var obsolete in saveErrors.Keys.Where(error => error.Item == id).ToArray())
+                saveErrors.Remove(obsolete);
+        }
+        else saveErrors.Remove(key);
+        NotifySaveErrors();
+
+        try
+        {
+            await RefreshAsync();
+            if (refreshCalendar) await Calendar.RefreshAsync();
+        }
+        catch (Exception ex) { Serilog.Log.Error(ex, "Unable to refresh tasks after a successful write"); }
+        return true;
+    }
+
+    private string? GetSaveError(WidgetType widget)
+        => saveErrors.FirstOrDefault(error => error.Key.Widget == widget).Value;
+
+    private void NotifySaveErrors()
+    {
+        OnPropertyChanged(nameof(TodoSaveError));
+        OnPropertyChanged(nameof(CompletedSaveError));
+        OnPropertyChanged(nameof(HasTodoSaveError));
+        OnPropertyChanged(nameof(HasCompletedSaveError));
+    }
+
+    private async Task TrackAsync(Func<Task> action)
+    {
+        var write = action();
+        pending.Add(write);
         try { await write; }
+        finally { pending.Remove(write); }
+    }
+
+    public async Task<bool> RenameAsync(TaskItem task, string title)
+    {
+        var write = SaveAsync(WidgetType.Todo, "переименовать задачу", task.Id,
+            () => service.RenameAsync(CopyTask(task), title), refreshCalendar: true);
+        pendingRenames.Add(write);
+        try { return await write; }
         finally { pendingRenames.Remove(write); }
     }
 
     internal Task FinishRenamesAsync() => Task.WhenAll(pendingRenames.ToArray());
-    public Task? ReorderTask { get; private set; }
-    public Task ReorderAsync(Guid source, Guid target) => ReorderTask = ReorderCoreAsync(source, target);
-    private async Task ReorderCoreAsync(Guid source, Guid target)
+
+    public Task ReorderAsync(Guid source, Guid target) => TrackAsync(async () =>
     {
-        var ids = Todo.Select(t => t.Id).ToList();
-        var index = ids.IndexOf(target);
-        if (index < 0 || !ids.Remove(source)) return;
-        ids.Insert(index, source);
-        await Guard(async () => { await service.ReorderAsync(ids); await RefreshAsync(); });
-    }
+        await reorderGate.WaitAsync();
+        try
+        {
+            var ids = Todo.Select(t => t.Id).ToList();
+            var index = ids.IndexOf(target);
+            if (source == target || index < 0 || !ids.Remove(source)) return;
+            ids.Insert(index, source);
+            await SaveAsync(WidgetType.Todo, "изменить порядок задач", null, () => service.ReorderAsync(ids));
+        }
+        finally { reorderGate.Release(); }
+    });
+
+    private static TaskItem CopyTask(TaskItem task) => new()
+    {
+        Id = task.Id, Title = task.Title, IsCompleted = task.IsCompleted, CompletedAt = task.CompletedAt,
+        CreatedAt = task.CreatedAt, UpdatedAt = task.UpdatedAt, Order = task.Order,
+        CalendarEventId = task.CalendarEventId, ScheduledStart = task.ScheduledStart, ScheduledEnd = task.ScheduledEnd
+    };
+
     private async Task RefreshAsync()
     {
         var tasks = await service.GetTasksAsync();

@@ -188,8 +188,10 @@ public partial class WeekView : UserControl
         edit.Click += (_, _) => OpenEditor(item); menu.Items.Add(edit);
         menu.Items.Add(CreateColorMenu(item));
         var delete = new MenuItem { Header = "Удалить событие (задача останется)", IsEnabled = !item.IsReadOnly };
-        delete.Click += async (_, _) => { if (model is not null) await model.DeleteAsync(item.Id); };
-        menu.Items.Add(delete); block.ContextMenu = menu;
+        delete.Click += async (_, _) => { if (IsEnabled && model is not null) await model.DeleteAsync(item.Id); };
+        menu.Items.Add(delete);
+        menu.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = this });
+        block.ContextMenu = menu;
         var origin = new Point(); var pressed = false;
         block.PreviewMouseLeftButtonDown += (_, e) =>
         {
@@ -227,7 +229,7 @@ public partial class WeekView : UserControl
                 var end = item.End.AddMinutes(minutes);
                 if (end < item.Start.AddMinutes(30)) end = item.Start.AddMinutes(30);
                 block.Height = Math.Max(9, segmentHeight - 1);
-                if (!e.Canceled && model is not null && end != item.End) await model.ResizeAsync(item.Id, end);
+                if (IsEnabled && !e.Canceled && model is not null && end != item.End) await model.ResizeAsync(item.Id, end);
                 else Render();
             };
         }
@@ -241,7 +243,7 @@ public partial class WeekView : UserControl
     private bool TryDrop(DragEventArgs e, out CalendarDrag? drag, out DateTime time)
     {
         drag = e.Data.GetData(typeof(CalendarDrag)) as CalendarDrag; time = default;
-        if (model is null || drag is null) return false;
+        if (!IsEnabled || model is null || drag is null) return false;
         var point = e.GetPosition(Board);
         if (point.X < WeekGeometry.TimeGutter || point.X >= Board.Width || point.Y < 0 || point.Y > DayHeight) return false;
         time = WeekGeometry.TimeAt(model.WeekStart, point.X - WeekGeometry.TimeGutter, point.Y / hourHeight * WeekGeometry.HourHeight, dayWidth)

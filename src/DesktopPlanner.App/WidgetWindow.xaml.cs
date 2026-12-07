@@ -47,8 +47,23 @@ public partial class WidgetWindow : UserControl
         if (layout.WidgetType == WidgetType.MonthTracker && monthTracker is not null)
             Body.Content = new MonthTrackerView { DataContext = monthTracker };
         else { Body.Content = vm; Body.ContentTemplate = (DataTemplate)FindResource(layout.WidgetType.ToString()); }
-        if (layout.WidgetType is WidgetType.Week or WidgetType.Inbox or WidgetType.MonthTracker or WidgetType.Notes)
-            Footer.Visibility = Visibility.Collapsed;
+        if (layout.WidgetType is WidgetType.Todo or WidgetType.Completed)
+        {
+            var isTodo = layout.WidgetType == WidgetType.Todo;
+            SaveError.SetBinding(TextBlock.TextProperty, isTodo
+                ? nameof(PlannerViewModel.TodoSaveError) : nameof(PlannerViewModel.CompletedSaveError));
+            var hasError = isTodo ? nameof(PlannerViewModel.HasTodoSaveError) : nameof(PlannerViewModel.HasCompletedSaveError);
+            SaveErrorCard.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(hasError)
+            {
+                Converter = (BooleanToVisibilityConverter)FindResource("ShowSaveError")
+            });
+        }
+        if (layout.WidgetType is WidgetType.Notes or WidgetType.Week)
+        {
+            WidgetPanel.Margin = new Thickness(14, 12, 14, 10);
+            ResizeThumb.Margin = new Thickness(0, 0, 3, 3);
+        }
+        if (layout.WidgetType == WidgetType.Week) Body.Margin = new Thickness(0, 7, 0, 2);
         Width = layout.Width; Height = layout.Height; ApplyBackgroundOpacity();
         ApplyScale();
         SizeChanged += (_, _) =>
@@ -65,7 +80,7 @@ public partial class WidgetWindow : UserControl
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); try { await FlushAsync(); } catch (Exception ex) { SaveFailed?.Invoke(ex); } };
         PreviewKeyDown += async (_, e) =>
         {
-            if (e.Key != Key.Z || Keyboard.Modifiers != ModifierKeys.Control || Keyboard.FocusedElement is TextBoxBase) return;
+            if (!IsEnabled || e.Key != Key.Z || Keyboard.Modifiers != ModifierKeys.Control || Keyboard.FocusedElement is TextBoxBase) return;
             for (var current = Keyboard.FocusedElement as DependencyObject; current is not null; current = VisualTreeHelper.GetParent(current))
                 if (current is EventEditor) return;
             e.Handled = true; await vm.Calendar.UndoCommand.ExecuteAsync(null);
@@ -290,7 +305,9 @@ public partial class WidgetWindow : UserControl
             addTracker.Click += (_, _) => AddTrackerRequested?.Invoke();
             menu.Items.Add(addTracker);
         }
-        menu.PlacementTarget = (Button)sender; menu.IsOpen = true;
+        menu.PlacementTarget = (Button)sender;
+        menu.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = this });
+        menu.IsOpen = true;
     }
     private void ChooseTrackerColor()
     {
@@ -299,7 +316,7 @@ public partial class WidgetWindow : UserControl
         {
             var color = (Color)ColorConverter.ConvertFromString(Layout.TrackerColorHex);
             using var picker = new Forms.ColorDialog { FullOpen = true, Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B) };
-            if (picker.ShowDialog(new ColorPickerOwner(Handle)) != Forms.DialogResult.OK) return;
+            if (picker.ShowDialog(new ColorPickerOwner(Handle)) != Forms.DialogResult.OK || !IsEnabled) return;
             Layout.TrackerColorHex = $"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}";
             monthTracker.SetColor(Layout.TrackerColorHex); ScheduleSave();
         }

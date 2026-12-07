@@ -10,6 +10,7 @@ public sealed class CalendarViewModel : ObservableObject
     private readonly CalendarService service;
     private readonly SemaphoreSlim operationGate = new(1, 1);
     private readonly HashSet<Task> pending = [];
+    private readonly HashSet<(string Operation, Guid? Item)> failedWrites = [];
     private DateTime weekStart = WeekGeometry.Monday(DateTime.Today);
     private IReadOnlyList<CalendarEvent> events = [];
     private IReadOnlyList<UnscheduledEvent> inbox = [];
@@ -51,20 +52,20 @@ public sealed class CalendarViewModel : ObservableObject
     public CalendarViewModel(CalendarService service)
     {
         this.service = service;
-        AddInboxCommand = new AsyncRelayCommand(() => Queue(async () =>
+        AddInboxCommand = new AsyncRelayCommand(() => string.IsNullOrWhiteSpace(NewTitle) ? Task.CompletedTask : Queue(async () =>
         {
             var value = NewTitle; var details = NewDescription;
-            await service.AddInboxAsync(value, details);
+            await WriteAsync("inbox add", null, () => service.AddInboxAsync(value, details));
             if (NewTitle == value) NewTitle = ""; if (NewDescription == details) NewDescription = "";
             await RefreshCoreAsync();
         }));
         DeleteInboxCommand = new AsyncRelayCommand<UnscheduledEvent>(item => item is null ? Task.CompletedTask : Queue(async () =>
-        { await service.DeleteInboxAsync(item.Id); await RefreshCoreAsync(); }));
+        { await WriteAsync("inbox delete", item.Id, () => service.DeleteInboxAsync(item.Id), removesItem: true); await RefreshCoreAsync(); }));
         PreviousWeekCommand = new AsyncRelayCommand(() => NavigateAsync(-7));
         NextWeekCommand = new AsyncRelayCommand(() => NavigateAsync(7));
         TodayCommand = new AsyncRelayCommand(() => Queue(() => LoadWeekAsync(WeekGeometry.Monday(DateTime.Today))));
         UndoCommand = new AsyncRelayCommand(() => Queue(async () =>
-        { var undone = await service.UndoAsync(); await AfterMutationAsync(); Status = undone ? "Действие отменено" : "Нет действий для отмены"; }, false));
+        { var undone = false; await WriteAsync("undo", null, async () => { undone = await service.UndoAsync(); }); await AfterMutationAsync(); Status = undone ? "Действие отменено" : "Нет действий для отмены"; }, false));
     }
     public Task LoadAsync() => Queue(async () =>
     {
@@ -83,6 +84,7 @@ public sealed class CalendarViewModel : ObservableObject
     {
         NavigationTarget = null; OnPropertyChanged(nameof(NavigationTarget));
         NewTitle = ""; NewDescription = ""; Events = []; Inbox = [];
+        failedWrites.Clear();
         LastOperationSucceeded = true; Status = "Все данные удалены";
     }
     public Task SaveViewportAsync() => Queue(SaveViewportCoreAsync, false);
@@ -103,9 +105,9 @@ public sealed class CalendarViewModel : ObservableObject
         if (value == new Viewport(ScrollHour, DetailedGrid)) viewportDirty = false;
     }
     public Task EditAsync(Guid id, EventEdit edit) => Queue(async () =>
-    { await service.UpdateAsync(id, edit); await AfterMutationAsync(); });
+    { await WriteAsync("edit", id, () => service.UpdateAsync(id, edit)); await AfterMutationAsync(); });
     public Task SetColorAsync(Guid id, string? colorHex) => Queue(async () =>
-    { await service.SetColorAsync(id, colorHex); await RefreshCoreAsync(); });
+    { await WriteAsync("color", id, () => service.SetColorAsync(id, colorHex)); await RefreshCoreAsync(); });
     private Task NavigateAsync(int days) => Queue(() => LoadWeekAsync(WeekStart.AddDays(days)));
     private async Task LoadWeekAsync(DateTime start)
     {
@@ -120,11 +122,31 @@ public sealed class CalendarViewModel : ObservableObject
     }
     public Task RefreshAsync() => Queue(RefreshCoreAsync, false);
     public Task ScheduleAsync(CalendarDrag drag, DateTime start) => Queue(async () =>
-    { await service.ScheduleAsync(drag, start); await AfterMutationAsync(); });
+    { await WriteAsync("schedule", drag.Id, () => service.ScheduleAsync(drag, start)); await AfterMutationAsync(); });
     public Task ResizeAsync(Guid id, DateTime end) => Queue(async () =>
-    { await service.ResizeAsync(id, end); await AfterMutationAsync(); });
+    { await WriteAsync("resize", id, () => service.ResizeAsync(id, end)); await AfterMutationAsync(); });
     public Task DeleteAsync(Guid id) => Queue(async () =>
-    { await service.DeleteEventAsync(id); await AfterMutationAsync(); });
+    { await WriteAsync("event delete", id, () => service.DeleteEventAsync(id), removesItem: true); await AfterMutationAsync(); });
+    internal void EnsureWritesSucceeded()
+    {
+        if (failedWrites.Count != 0)
+            throw new InvalidOperationException("Повторите действия с ошибками в календаре или входящих событиях.");
+    }
+
+    private async Task WriteAsync(string operation, Guid? id, Func<Task> write, bool removesItem = false)
+    {
+        var key = (operation, id);
+        try { await write(); }
+        catch (Exception ex) when (ex is not (ArgumentException or InvalidOperationException))
+        {
+            failedWrites.Add(key);
+            throw;
+        }
+
+        if (removesItem) failedWrites.RemoveWhere(error => error.Item == id);
+        else failedWrites.Remove(key);
+    }
+
     private async Task AfterMutationAsync()
     {
         await RefreshCoreAsync();
@@ -143,5 +165,13 @@ public sealed class CalendarViewModel : ObservableObject
         catch (Exception ex) { LastOperationSucceeded = false; Serilog.Log.Error(ex, "Calendar operation failed"); Status = "Ошибка: " + ex.Message; }
         finally { operationGate.Release(); }
     }
-    public async Task WhenIdleAsync() { while (pending.Count > 0) await Task.WhenAll(pending.ToArray()); }
+    public async Task WhenIdleAsync()
+    {
+        while (pending.Count > 0)
+        {
+            await Task.WhenAll(pending.ToArray());
+            // A waiter's dispatcher continuation can run before the queue's cleanup continuation.
+            pending.RemoveWhere(task => task.IsCompleted);
+        }
+    }
 }

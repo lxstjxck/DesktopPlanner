@@ -50,13 +50,13 @@ public partial class WeekView
         model?.SetViewport(Scroller.VerticalOffset / hourHeight, detailed);
         viewportTimer.Stop(); viewportTimer.Start();
     }
-    private void OpenEditor(CalendarEvent item)
+    internal void OpenEditor(CalendarEvent item)
     {
-        if (model is null || item.IsReadOnly) return;
+        if (!IsEnabled || model is null || item.IsReadOnly) return;
         var editor = new EventEditor(model, item);
         editor.Closed += CloseEditor; EditorHost.Content = editor; EditorOverlay.Visibility = Visibility.Visible;
     }
-    private void CloseEditor()
+    internal void CloseEditor()
     { EditorOverlay.Visibility = Visibility.Collapsed; EditorHost.Content = null; Board.Focus(); }
     private async void CalendarKeys(object sender, KeyEventArgs e)
     {

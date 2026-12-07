@@ -26,7 +26,7 @@ public partial class WeekView
         {
             var choice = new MenuItem { Header = name, IsCheckable = true, IsChecked = string.Equals(item.ColorHex, hex, StringComparison.OrdinalIgnoreCase),
                 Icon = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(ParseEventColor(hex)) } };
-            choice.Click += async (_, _) => { if (model is not null) await model.SetColorAsync(item.Id, hex); };
+            choice.Click += async (_, _) => { if (IsEnabled && model is not null) await model.SetColorAsync(item.Id, hex); };
             menu.Items.Add(choice);
         }
         menu.Items.Add(new Separator());
@@ -34,10 +34,10 @@ public partial class WeekView
         custom.Click += async (_, _) =>
         {
             var calendar = model; var owner = Window.GetWindow(this);
-            if (calendar is null || owner is null) return;
+            if (!IsEnabled || calendar is null || owner is null) return;
             var color = ParseEventColor(item.ColorHex);
             using var picker = new Forms.ColorDialog { FullOpen = true, Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B) };
-            if (picker.ShowDialog(new ColorPickerOwner(new WindowInteropHelper(owner).Handle)) == Forms.DialogResult.OK)
+            if (picker.ShowDialog(new ColorPickerOwner(new WindowInteropHelper(owner).Handle)) == Forms.DialogResult.OK && IsEnabled)
                 await calendar.SetColorAsync(item.Id, $"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}");
         };
         menu.Items.Add(custom); return menu;

@@ -22,26 +22,32 @@ public partial class EventEditor : UserControl
     private void AllDayChanged(object sender, RoutedEventArgs e)
     { if (StartTime is not null && EndTime is not null) StartTime.IsEnabled = EndTime.IsEnabled = AllDay.IsChecked != true; }
     private void Cancel(object sender, RoutedEventArgs e) => Closed?.Invoke();
+    private void ShowError(string message)
+    {
+        Error.Text = message;
+        Error.UpdateLayout();
+        Error.BringIntoView();
+    }
     private async void Delete(object sender, RoutedEventArgs e)
     {
         IsEnabled = false;
-        try { await model.DeleteAsync(id); if (model.LastOperationSucceeded) Closed?.Invoke(); else Error.Text = model.Status; }
+        try { await model.DeleteAsync(id); if (model.LastOperationSucceeded) Closed?.Invoke(); else ShowError(model.Status); }
         finally { IsEnabled = true; }
     }
     private async void Save(object sender, RoutedEventArgs e)
     {
         if (StartDate.SelectedDate is not { } startDate || EndDate.SelectedDate is not { } endDate)
-        { Error.Text = "Укажите даты начала и окончания."; return; }
+        { ShowError("Укажите даты начала и окончания."); return; }
         var allDay = AllDay.IsChecked == true;
         var startTime = TimeSpan.Zero; var endTime = TimeSpan.Zero;
         if (!allDay && (!TimeSpan.TryParseExact(StartTime.Text.Trim(), @"hh\:mm", CultureInfo.InvariantCulture, out startTime) ||
                        !TimeSpan.TryParseExact(EndTime.Text.Trim(), @"hh\:mm", CultureInfo.InvariantCulture, out endTime) || startTime.TotalHours >= 24 || endTime.TotalHours >= 24))
-        { Error.Text = "Укажите время от 00:00 до 23:59 в формате ЧЧ:мм."; return; }
-        if (allDay && endDate == DateTime.MaxValue.Date) { Error.Text = "Выберите более раннюю дату окончания."; return; }
+        { ShowError("Укажите время от 00:00 до 23:59 в формате ЧЧ:мм."); return; }
+        if (allDay && endDate == DateTime.MaxValue.Date) { ShowError("Выберите более раннюю дату окончания."); return; }
         var edit = new EventEdit(TitleInput.Text, DescriptionInput.Text, LocationInput.Text, startDate + startTime,
             allDay ? endDate.AddDays(1) : endDate + endTime, allDay);
         IsEnabled = false;
-        try { await model.EditAsync(id, edit); if (model.LastOperationSucceeded) Closed?.Invoke(); else Error.Text = model.Status; }
+        try { await model.EditAsync(id, edit); if (model.LastOperationSucceeded) Closed?.Invoke(); else ShowError(model.Status); }
         finally { IsEnabled = true; }
     }
 }

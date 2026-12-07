@@ -1,5 +1,6 @@
 <UserControl x:Class="DesktopPlanner.App.WidgetWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:p="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
  Foreground="#F4F7FF" FontFamily="Segoe UI" FontSize="14" Background="Transparent" MinWidth="260" MinHeight="180" MouseMove="GlassPointerMove">
+ <UserControl.Resources><BooleanToVisibilityConverter x:Key="ShowSaveError"/></UserControl.Resources>
  <Grid Margin="8">
   <Border x:Name="BackgroundShadow" CornerRadius="28" Background="#60304050" IsHitTestVisible="False"><Border.Effect><DropShadowEffect Color="#071325" BlurRadius="16" ShadowDepth="4" Opacity="0.35"/></Border.Effect></Border>
   <Grid x:Name="GlassRoot" Background="Transparent">
@@ -10,8 +11,8 @@
    <Border CornerRadius="28" BorderThickness="1.2" IsHitTestVisible="False"><Border.BorderBrush><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#C7FFFFFF"/><GradientStop Color="#20FFFFFF" Offset="0.32"/><GradientStop Color="#08FFFFFF" Offset="0.62"/><GradientStop Color="#6DD2E8FF" Offset="1"/></LinearGradientBrush></Border.BorderBrush></Border>
    <Border CornerRadius="26" Margin="2" BorderThickness="0.7" BorderBrush="#25FFFFFF" IsHitTestVisible="False"/>
    </Grid>
-   <Grid Margin="18,12,18,10">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid x:Name="WidgetPanel" Margin="18,12,18,10">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Grid x:Name="Header" Background="Transparent" MouseLeftButtonDown="MoveWindow">
      <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <TextBlock Text="⠿" FontSize="20" Opacity="0.7" VerticalAlignment="Center" HorizontalAlignment="Left" Cursor="SizeAll" ToolTip="Потяните, чтобы переместить виджет"/>
@@ -20,8 +21,11 @@
      <Button Grid.Column="2" Click="OpenSettings" ToolTip="Настройки виджета"><TextBlock FontFamily="Segoe MDL2 Assets" FontSize="16" Text="&#xE713;"/></Button>
      <Button Grid.Column="3" Content="−" Click="HideWidget" ToolTip="Скрыть; вернуть через трей"/>
     </Grid>
-    <ContentControl x:Name="Body" Grid.Row="1" Margin="0,10,0,2"/>
-    <TextBlock x:Name="Footer" Grid.Row="2" Text="{Binding Status}" FontSize="10" Opacity="0" TextTrimming="CharacterEllipsis" Margin="0,0,18,0"/>
+    <ContentControl x:Name="Body" Grid.Row="2" Margin="0,10,0,2"/>
+    <Border x:Name="SaveErrorCard" Grid.Row="1" Visibility="Collapsed" Margin="0,5,0,0" Background="#382B3D" BorderBrush="#A66C80" BorderThickness="1" CornerRadius="7">
+     <TextBlock x:Name="SaveError" Foreground="{StaticResource DialogWarningText}" FontSize="11" Margin="7,4"
+      TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    </Border>
    </Grid>
    <p:Thumb x:Name="ResizeThumb" Width="24" Height="24" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,16" Cursor="SizeNWSE" DragDelta="ResizeWidget">
     <p:Thumb.Template><ControlTemplate TargetType="p:Thumb"><Grid Background="Transparent"><Path Data="M 0,7 L 7,0 M 4,7 L 7,4" Width="8" Height="8" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Stroke="#80FFFFFF" StrokeThickness="1.5"/></Grid></ControlTemplate></p:Thumb.Template>

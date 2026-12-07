@@ -1,0 +1,135 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:p="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework">
+ <ControlTemplate x:Key="CalendarCell" TargetType="Button">
+  <Border x:Name="Cell" Background="{TemplateBinding Background}" CornerRadius="5" BorderThickness="1" BorderBrush="Transparent">
+   <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+  </Border>
+  <ControlTemplate.Triggers>
+   <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Cell" Property="BorderBrush" Value="#BFDFFF"/></Trigger>
+   <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Cell" Property="BorderBrush" Value="White"/></Trigger>
+  </ControlTemplate.Triggers>
+ </ControlTemplate>
+ <Style x:Key="CalendarCellButton" TargetType="Button">
+  <Setter Property="Foreground" Value="{StaticResource DialogForeground}"/>
+  <Setter Property="Background" Value="Transparent"/>
+  <Setter Property="Template" Value="{StaticResource CalendarCell}"/>
+  <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></Style.Triggers>
+ </Style>
+ <Style x:Key="GlassCalendarDay" TargetType="p:CalendarDayButton" BasedOn="{StaticResource CalendarCellButton}">
+  <Style.Triggers>
+   <Trigger Property="IsInactive" Value="True"><Setter Property="Foreground" Value="#B1C3D7"/></Trigger>
+   <Trigger Property="IsToday" Value="True"><Setter Property="Background" Value="#40556E"/></Trigger>
+   <Trigger Property="IsSelected" Value="True">
+    <Setter Property="Background" Value="{StaticResource GlassAccent}"/><Setter Property="Foreground" Value="#14283D"/>
+   </Trigger>
+   <Trigger Property="IsBlackedOut" Value="True"><Setter Property="Opacity" Value=".4"/></Trigger>
+  </Style.Triggers>
+ </Style>
+ <Style x:Key="GlassCalendarPeriod" TargetType="p:CalendarButton" BasedOn="{StaticResource CalendarCellButton}">
+  <Style.Triggers>
+   <Trigger Property="IsInactive" Value="True"><Setter Property="Foreground" Value="#B1C3D7"/></Trigger>
+   <Trigger Property="HasSelectedDays" Value="True">
+    <Setter Property="Background" Value="{StaticResource GlassAccent}"/><Setter Property="Foreground" Value="#14283D"/>
+   </Trigger>
+  </Style.Triggers>
+ </Style>
+ <Style x:Key="GlassCalendarItem" TargetType="p:CalendarItem">
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="p:CalendarItem">
+     <ControlTemplate.Resources>
+      <DataTemplate x:Key="{x:Static p:CalendarItem.DayTitleTemplateResourceKey}"><TextBlock Text="{Binding}" Foreground="{StaticResource DialogSecondaryText}"
+       HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate>
+     </ControlTemplate.Resources>
+     <Border x:Name="PART_Root" Background="{StaticResource DialogBackground}" BorderBrush="{StaticResource GlassEdge}"
+      BorderThickness="1" CornerRadius="10" Padding="6" Width="242">
+      <Grid>
+       <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="175"/></Grid.RowDefinitions>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition/><ColumnDefinition Width="26"/></Grid.ColumnDefinitions>
+        <Button x:Name="PART_PreviousButton" Content="‹" FontSize="16" Style="{StaticResource CalendarCellButton}"
+         AutomationProperties.Name="Предыдущий период"/>
+        <Button x:Name="PART_HeaderButton" Grid.Column="1" Style="{StaticResource CalendarCellButton}"/>
+        <Button x:Name="PART_NextButton" Grid.Column="2" Content="›" FontSize="16" Style="{StaticResource CalendarCellButton}"
+         AutomationProperties.Name="Следующий период"/>
+       </Grid>
+       <Grid x:Name="PART_MonthView" Grid.Row="1">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+       </Grid>
+       <Grid x:Name="PART_YearView" Grid.Row="1" Visibility="Collapsed">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+       </Grid>
+      </Grid>
+     </Border>
+     <ControlTemplate.Triggers>
+      <DataTrigger Binding="{Binding DisplayMode, RelativeSource={RelativeSource AncestorType=Calendar}}" Value="Year">
+       <Setter TargetName="PART_MonthView" Property="Visibility" Value="Collapsed"/>
+       <Setter TargetName="PART_YearView" Property="Visibility" Value="Visible"/>
+      </DataTrigger>
+      <DataTrigger Binding="{Binding DisplayMode, RelativeSource={RelativeSource AncestorType=Calendar}}" Value="Decade">
+       <Setter TargetName="PART_MonthView" Property="Visibility" Value="Collapsed"/>
+       <Setter TargetName="PART_YearView" Property="Visibility" Value="Visible"/>
+      </DataTrigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key="GlassDateCalendar" TargetType="Calendar">
+  <Setter Property="CalendarItemStyle" Value="{StaticResource GlassCalendarItem}"/>
+  <Setter Property="CalendarDayButtonStyle" Value="{StaticResource GlassCalendarDay}"/>
+  <Setter Property="CalendarButtonStyle" Value="{StaticResource GlassCalendarPeriod}"/>
+  <Setter Property="Template">
+   <Setter.Value><ControlTemplate TargetType="Calendar">
+    <p:CalendarItem x:Name="PART_CalendarItem" Style="{TemplateBinding CalendarItemStyle}"/>
+   </ControlTemplate></Setter.Value>
+  </Setter>
+ </Style>
+ <Style TargetType="DatePicker">
+  <Setter Property="CalendarStyle" Value="{StaticResource GlassDateCalendar}"/>
+  <Setter Property="Foreground" Value="{StaticResource DialogForeground}"/>
+  <Setter Property="Margin" Value="0,3"/>
+  <Setter Property="FontSize" Value="11.5"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="DatePicker">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Border x:Name="Field" Grid.ColumnSpan="2" Background="#27394F" BorderBrush="#6589A8" BorderThickness="1" CornerRadius="9"/>
+      <p:DatePickerTextBox x:Name="PART_TextBox" Foreground="{TemplateBinding Foreground}" CaretBrush="White"
+       SelectionBrush="#886CA7E9" Padding="3,2" VerticalContentAlignment="Center">
+       <p:DatePickerTextBox.Template>
+        <ControlTemplate TargetType="p:DatePickerTextBox">
+         <Grid Background="Transparent" Margin="{TemplateBinding Padding}">
+          <ScrollViewer x:Name="PART_ContentHost"/>
+          <ContentControl x:Name="PART_Watermark" IsHitTestVisible="False" Focusable="False"
+           Foreground="{StaticResource DialogSecondaryText}" Visibility="Collapsed"/>
+         </Grid>
+         <ControlTemplate.Triggers>
+          <Trigger Property="Text" Value=""><Setter TargetName="PART_Watermark" Property="Visibility" Value="Visible"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PART_Watermark" Property="Visibility" Value="Collapsed"/></Trigger>
+         </ControlTemplate.Triggers>
+        </ControlTemplate>
+       </p:DatePickerTextBox.Template>
+      </p:DatePickerTextBox>
+      <Button x:Name="PART_Button" Grid.Column="1" Width="22" Padding="3" Focusable="False"
+       Style="{StaticResource CalendarCellButton}" AutomationProperties.Name="Открыть календарь">
+       <Path Data="M 1,3 H 11 V 11 H 1 Z M 1,6 H 11 M 4,1 V 4 M 8,1 V 4" Stroke="{StaticResource DialogForeground}" StrokeThickness="1.25"/>
+      </Button>
+      <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+       AllowsTransparency="True" StaysOpen="False"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsKeyboardFocusWithin" Value="True">
+       <Setter TargetName="Field" Property="BorderBrush" Value="{StaticResource GlassAccent}"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".6"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+</ResourceDictionary>

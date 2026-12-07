@@ -10,13 +10,47 @@ namespace DesktopPlanner.App;
 
 public sealed class MonthDay : ObservableObject
 {
+    // WCAG contrast is equal for black and white at this relative luminance.
+    private static readonly double BlackTextThreshold = Math.Sqrt(0.0525) - 0.05;
     private string? markColor;
     public DateTime Date { get; init; }
     public int DayNumber => Date.Day;
     public bool IsInMonth { get; init; }
     public bool IsToday => Date.Date == DateTime.Today;
-    public string? MarkColor { get => markColor; set { if (SetProperty(ref markColor, value)) OnPropertyChanged(nameof(MarkBrush)); } }
-    public Brush MarkBrush => string.IsNullOrWhiteSpace(MarkColor) ? Brushes.Transparent : new SolidColorBrush((Color)ColorConverter.ConvertFromString(MarkColor));
+    public string? MarkColor
+    {
+        get => markColor;
+        set
+        {
+            if (!SetProperty(ref markColor, value)) return;
+            OnPropertyChanged(nameof(MarkBrush));
+            OnPropertyChanged(nameof(NumberBrush));
+        }
+    }
+
+    private Color? Fill => !string.IsNullOrWhiteSpace(MarkColor) && ColorConverter.ConvertFromString(MarkColor) is Color color
+        ? OpaqueMark(color) : null;
+
+    // Translucent custom colors are composited on the same dark surface at every widget opacity.
+    private static Color OpaqueMark(Color color)
+    {
+        if (color.A == byte.MaxValue) return color;
+        byte Blend(byte foreground, byte background) => (byte)((foreground * color.A + background * (255 - color.A) + 127) / 255);
+        return Color.FromRgb(Blend(color.R, 35), Blend(color.G, 47), Blend(color.B, 63));
+    }
+    public Brush MarkBrush => Fill is Color color ? new SolidColorBrush(color) : Brushes.Transparent;
+    public Brush NumberBrush => Fill is Color color && RelativeLuminance(color) >= BlackTextThreshold
+        ? Brushes.Black : Brushes.White;
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linear(byte channel)
+        {
+            var value = channel / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+    }
 }
 
 public sealed class MonthTrackerViewModel : ObservableObject
@@ -24,6 +58,7 @@ public sealed class MonthTrackerViewModel : ObservableObject
     private readonly IPlannerStore store;
     private readonly string trackerId;
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly HashSet<DateTime> failedMarks = [];
     private DateTime month = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     private string selectedColorHex;
     private string status = "Нажмите на день, чтобы поставить или снять отметку";
@@ -64,9 +99,16 @@ public sealed class MonthTrackerViewModel : ObservableObject
     }
     public void ClearAfterReset()
     {
+        failedMarks.Clear();
         foreach (var day in Days) day.MarkColor = null;
         Status = "Отметки удалены";
     }
+    internal void EnsureWritesSucceeded()
+    {
+        if (failedMarks.Count != 0)
+            throw new InvalidOperationException($"Повторите сохранение отметки за {failedMarks.Min():dd.MM.yyyy}.");
+    }
+
     private async Task ChangeMonthAsync(int offset) => await SetMonthAsync(Month.AddMonths(offset));
     private async Task SetMonthAsync(DateTime value)
     {
@@ -100,13 +142,20 @@ public sealed class MonthTrackerViewModel : ObservableObject
         await gate.WaitAsync();
         try
         {
-            var day = Days.First(day => day.Date.Date == date.Date);
+            var day = Days.FirstOrDefault(day => day.Date.Date == date.Date);
+            if (day is null || !day.IsInMonth) return;
             if (day.MarkColor is not null)
             { await store.DeleteHabitDayMarkAsync(trackerId, date); day.MarkColor = null; Status = "Отметка очищена"; }
             else
             { await store.SaveHabitDayMarkAsync(new HabitDayMark { TrackerId = trackerId, Date = date.Date, ColorHex = SelectedColorHex }); day.MarkColor = SelectedColorHex; Status = "Отметка сохранена"; }
+            failedMarks.Remove(date.Date);
         }
-        catch (Exception ex) { Serilog.Log.Error(ex, "Month tracker mark failed"); Status = "Ошибка сохранения: " + ex.Message; }
+        catch (Exception ex)
+        {
+            failedMarks.Add(date.Date);
+            Serilog.Log.Error(ex, "Month tracker mark failed");
+            Status = "Ошибка сохранения: " + ex.Message;
+        }
         finally { gate.Release(); }
     }
 }

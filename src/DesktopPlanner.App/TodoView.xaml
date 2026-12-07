@@ -3,7 +3,18 @@
   <TextBox DockPanel.Dock="Top" Text="{Binding NewTitle, UpdateSourceTrigger=PropertyChanged}" ToolTip="Новая задача — Enter" AutomationProperties.Name="Новая задача">
    <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding AddCommand}"/></TextBox.InputBindings>
   </TextBox>
-  <TextBlock DockPanel.Dock="Bottom" Text="Enter — добавить · перетащите для сортировки" FontSize="10" Opacity="0.65" Margin="0,6"/>
+  <TextBlock DockPanel.Dock="Top" Text="Введите задачу выше и нажмите Enter." FontSize="12"
+   Foreground="{StaticResource DialogSecondaryText}" Margin="0,6" TextWrapping="Wrap">
+   <TextBlock.Style><Style TargetType="TextBlock">
+    <Setter Property="Visibility" Value="Collapsed"/>
+    <Style.Triggers><DataTrigger Binding="{Binding Todo.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+   </Style></TextBlock.Style>
+  </TextBlock>
+  <TextBlock DockPanel.Dock="Bottom" Text="Enter — добавить · перетащите для сортировки" FontSize="10" Opacity="0.65" Margin="0,6">
+   <TextBlock.Style><Style TargetType="TextBlock">
+    <Style.Triggers><DataTrigger Binding="{Binding Todo.Count}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+   </Style></TextBlock.Style>
+  </TextBlock>
   <ListBox ItemsSource="{Binding Todo}" AllowDrop="True" PreviewMouseLeftButtonDown="StartDrag" PreviewMouseRightButtonDown="StopDrag" MouseMove="DragTask" Drop="DropTask">
    <ListBox.ItemTemplate><DataTemplate>
     <Border Background="#12FFFFFF" CornerRadius="9" Padding="6" Margin="0,3">
@@ -15,7 +26,7 @@
       </ContextMenu>
      </Border.ContextMenu>
      <DockPanel>
-      <CheckBox DockPanel.Dock="Left" IsChecked="False" Command="{Binding DataContext.CompleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" ToolTip="Завершить задачу"/>
+      <CheckBox DockPanel.Dock="Left" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="ResetCompletionCheck" Command="{Binding DataContext.CompleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" ToolTip="Завершить задачу"/>
       <Button DockPanel.Dock="Right" Width="28" Height="28" Padding="5" VerticalAlignment="Center"
               Command="{Binding DataContext.ShowInCalendarCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
               AutomationProperties.Name="Показать задачу в календаре" ToolTipService.ShowOnDisabled="True">

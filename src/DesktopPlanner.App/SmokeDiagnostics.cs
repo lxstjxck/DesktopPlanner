@@ -9,7 +9,7 @@ using DesktopPlanner.Domain;
 using DesktopPlanner.Application;
 namespace DesktopPlanner.App;
 
-internal static class SmokeDiagnostics
+internal static partial class SmokeDiagnostics
 {
     internal static readonly string[] RestartNotes = ["First note after reset", "Active note saved at exit"];
 
@@ -124,10 +124,16 @@ internal static class SmokeDiagnostics
             window.Body.LayoutTransform = new ScaleTransform(1.75, 1.75);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             SaveWidgetImage(window, Path.Combine(directory, "NotesCompact.png"));
-            var delete = view.DeletePageButton.TransformToAncestor(window).TransformBounds(new Rect(view.DeletePageButton.RenderSize));
             var grip = window.ResizeThumb.TransformToAncestor(window).TransformBounds(new Rect(window.ResizeThumb.RenderSize));
-            if (view.Editor.ViewportHeight < 15 || view.PageControls.ActualWidth < 23 || delete.IntersectsWith(grip))
-                throw new InvalidOperationException($"Compact notes: editor viewport={view.Editor.ViewportHeight}, page controls={view.PageControls.ActualWidth}, delete={delete}, resize={grip}");
+            var buttons = new[] { view.PreviousPageButton, view.NextPageButton, view.AddPageButton, view.DeletePageButton };
+            var targets = buttons.Select(button => button.TransformToAncestor(window).TransformBounds(new Rect(button.RenderSize))).ToArray();
+            view.Editor.Select(0, 5);
+            if (view.Editor.SelectedText != view.Editor.Text[..5])
+                throw new InvalidOperationException("The compact notes editor did not retain text selection");
+            if (view.Editor.ViewportHeight < 15 || view.PageControls.ActualWidth < 23
+                || targets.Any(target => target.Width < 38 || target.Height < 41 || target.IntersectsWith(grip))
+                || targets.Zip(targets.Skip(1)).Any(pair => Rect.Intersect(pair.First, pair.Second).Width > 0))
+                throw new InvalidOperationException($"Compact notes: editor viewport={view.Editor.ViewportHeight}, page controls={view.PageControls.ActualWidth}, resize={grip}");
         }
         finally
         {

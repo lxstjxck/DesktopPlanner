@@ -135,6 +135,8 @@ public partial class App : System.Windows.Application
             {
                 if (Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR") is null)
                     throw new InvalidOperationException("Smoke test requires an isolated DESKTOPPLANNER_DATA_DIR.");
+                await SmokeDiagnostics.VerifyResetRacesAsync(directory);
+                await SmokeDiagnostics.CaptureEmptyWidgetsAsync(widgets, directory);
                 planner.NewTitle = "Спланировать неделю"; await planner.AddCommand.ExecuteAsync(null);
                 planner.NewTitle = "Проверить сохранение виджетов"; await planner.AddCommand.ExecuteAsync(null);
                 var completedTask = planner.Todo.Last();
@@ -166,6 +168,12 @@ public partial class App : System.Windows.Application
                 await calendar.NextWeekCommand.ExecuteAsync(null); await calendar.PreviousWeekCommand.ExecuteAsync(null);
                 if (calendar.WeekStart != currentWeek || !calendar.Events.Any(e => e.Id == taskEventId)) throw new InvalidOperationException("Week navigation failed");
                 var weekWindow = widgets.Single(w => w.Layout.WidgetType == WidgetType.Week);
+                await SmokeDiagnostics.VerifyEventEditorAsync(weekWindow, calendar.Events.Single(item => item.Id == taskEventId), calendar, directory);
+                await VerifySaveFailureAsync(directory);
+                await VerifyCalendarAndTrackerSaveFailureAsync(directory, taskEventId);
+                await SmokeDiagnostics.CaptureTrackerContrastAsync(
+                    widgets.Single(w => w.Layout.WidgetType == WidgetType.MonthTracker), planner.MonthTracker, directory);
+                await SmokeDiagnostics.VerifyPopulatedWidgetsAsync(widgets, store, directory);
                 // Keep the real preset dimensions for visual QA.
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 foreach (var widget in widgets)
@@ -384,7 +392,7 @@ public partial class App : System.Windows.Application
     }
     private void ToggleInteraction()
     {
-        if (!exitPending) SetInteraction(!interactionLocked);
+        if (!exitPending && !resetPending) SetInteraction(!interactionLocked);
     }
     private void SetInteraction(bool locked)
     {
@@ -421,22 +429,18 @@ public partial class App : System.Windows.Application
     {
         if (LifecycleBusy || trackerChangePending) return;
         resetPending = true;
-        var resumeNoteTimer = noteTimer.IsEnabled;
+        var resumeNoteTimer = false;
         try
         {
             Log.Information("Data reset confirmation opened");
             if (new ResetConfirmationWindow().ShowDialog() != true)
             { Log.Information("Data reset cancelled"); return; }
             Log.Information("Data reset confirmed");
-            noteTimer.Stop();
+            tray?.CloseMenu();
             foreach (var widget in widgets) widget.IsEnabled = false;
-            var commands = new[] { planner.AddCommand.ExecutionTask, planner.CompleteCommand.ExecutionTask,
-                planner.RestoreCommand.ExecutionTask, planner.DeleteCommand.ExecutionTask,
-                planner.ShowInCalendarCommand.ExecutionTask, planner.ReorderTask }.OfType<Task>();
-            await Task.WhenAll(commands);
-            await planner.Calendar.WhenIdleAsync();
-            await planner.ResetDataAsync();
-            foreach (var tracker in trackerModels.Values.Where(tracker => tracker != planner.MonthTracker)) tracker.ClearAfterReset();
+            resumeNoteTimer = noteTimer.IsEnabled;
+            noteTimer.Stop();
+            await planner.ResetDataAsync(trackerModels.Values);
             foreach (var widget in widgets) ClearTextUndo(widget);
             resumeNoteTimer = false;
             Log.Information("All widget data and undo history cleared");
@@ -460,6 +464,83 @@ public partial class App : System.Windows.Application
         for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(element); i++)
             ClearTextUndo(System.Windows.Media.VisualTreeHelper.GetChild(element, i));
     }
+    private async Task VerifySaveFailureAsync(string directory)
+    {
+        var todo = widgets.Single(w => w.Layout.WidgetType == WidgetType.Todo);
+        var completed = widgets.Single(w => w.Layout.WidgetType == WidgetType.Completed);
+        var completedId = planner.Completed.First().Id;
+        await SmokeDiagnostics.RunFixtureSqlAsync(directory, """
+            CREATE TRIGGER smoke_reject_insert BEFORE INSERT ON Tasks BEGIN SELECT RAISE(ABORT, 'isolated smoke'); END;
+            CREATE TRIGGER smoke_reject_update BEFORE UPDATE ON Tasks BEGIN SELECT RAISE(ABORT, 'isolated smoke'); END;
+            """);
+
+        planner.NewTitle = "Повторить после ошибки";
+        try
+        {
+            await planner.AddCommand.ExecuteAsync(null);
+            await planner.RestoreCommand.ExecuteAsync(planner.Completed.Single(t => t.Id == completedId));
+            await SmokeDiagnostics.CaptureSaveErrorsAsync(todo, completed, directory);
+            if (planner.NewTitle.Length == 0 || !planner.Completed.Single(t => t.Id == completedId).IsCompleted)
+                throw new InvalidOperationException("Failed task writes consumed the input or changed the visible task");
+
+            if (TryPrepareSessionEnd(SessionSaveBudget) || exitPending || widgets.Any(w => !w.IsEnabled))
+                throw new InvalidOperationException("The session-end query accepted a failed write or left input disabled");
+            await ExitAsync();
+            if (exiting || widgets.Any(w => !w.IsEnabled))
+                throw new InvalidOperationException("Exit accepted a failed task write or left input disabled");
+            var started = false;
+            try
+            {
+                await SaveAndExitAsync(() => { started = true; return Task.CompletedTask; });
+                throw new InvalidOperationException("Update accepted a failed task write");
+            }
+            catch (UpdateException) when (!started && !exiting && widgets.All(w => w.IsEnabled)) { }
+        }
+        finally
+        {
+            await SmokeDiagnostics.RunFixtureSqlAsync(directory, "DROP TRIGGER smoke_reject_insert; DROP TRIGGER smoke_reject_update;");
+        }
+        await planner.AddCommand.ExecuteAsync(null);
+        if (planner.TodoSaveError is not null || planner.CompletedSaveError is null)
+            throw new InvalidOperationException("Retry cleared the wrong task write errors");
+        await planner.RestoreCommand.ExecuteAsync(planner.Completed.Single(t => t.Id == completedId));
+        await planner.CompleteCommand.ExecuteAsync(planner.Todo.Single(t => t.Id == completedId));
+        planner.EnsureWritesSucceeded();
+        Serilog.Log.Information("Save failure probe passed: widget errors, exit/update veto and successful retry");
+    }
+
+    private async Task VerifyCalendarAndTrackerSaveFailureAsync(string directory, Guid eventId)
+    {
+        await SmokeDiagnostics.RunFixtureSqlAsync(directory, """
+            CREATE TRIGGER smoke_reject_event BEFORE UPDATE ON Events BEGIN SELECT RAISE(ABORT, 'isolated smoke'); END;
+            CREATE TRIGGER smoke_reject_mark BEFORE INSERT ON HabitDayMarks BEGIN SELECT RAISE(ABORT, 'isolated smoke'); END;
+            """);
+        var day = planner.MonthTracker.Days.First(d => d.IsInMonth && !d.IsToday).Date;
+        try
+        {
+            await planner.Calendar.SetColorAsync(eventId, "#698BAA");
+            await planner.MonthTracker.ToggleDayCommand.ExecuteAsync(day);
+            // An unrelated successful read must not clear either write failure.
+            await planner.Calendar.RefreshAsync();
+            await planner.MonthTracker.TodayCommand.ExecuteAsync(null);
+            await ExitAsync();
+            if (exiting || widgets.Any(w => !w.IsEnabled))
+                throw new InvalidOperationException("Exit accepted a failed calendar write");
+        }
+        finally
+        {
+            await SmokeDiagnostics.RunFixtureSqlAsync(directory, "DROP TRIGGER smoke_reject_event; DROP TRIGGER smoke_reject_mark;");
+        }
+        await planner.Calendar.SetColorAsync(eventId, "#698BAA");
+        planner.Calendar.EnsureWritesSucceeded();
+        await ExitAsync();
+        if (exiting || widgets.Any(w => !w.IsEnabled))
+            throw new InvalidOperationException("Exit accepted a failed tracker write");
+        await planner.MonthTracker.ToggleDayCommand.ExecuteAsync(day);
+        planner.MonthTracker.EnsureWritesSucceeded();
+        Serilog.Log.Information("Calendar and tracker write failure probe passed: exit veto and successful retry");
+    }
+
     private async Task ExitAsync()
     {
         if (LifecycleBusy || trackerChangePending) return;
@@ -555,11 +636,10 @@ public partial class App : System.Windows.Application
 
     private async Task FlushPlannerStateAsync()
     {
-        var commands = new[] { planner.AddCommand.ExecutionTask, planner.CompleteCommand.ExecutionTask,
-            planner.RestoreCommand.ExecutionTask, planner.DeleteCommand.ExecutionTask,
-            planner.ShowInCalendarCommand.ExecutionTask, planner.ReorderTask, planner.FinishRenamesAsync() }.OfType<Task>();
-        await Task.WhenAll(commands);
-        foreach (var tracker in trackerModels.Values) await tracker.WhenIdleAsync();
+        await planner.DrainAsync(trackerModels.Values);
+        planner.EnsureWritesSucceeded();
+        planner.Calendar.EnsureWritesSucceeded();
+        foreach (var tracker in trackerModels.Values) tracker.EnsureWritesSucceeded();
         await planner.Calendar.FlushViewportAsync();
         await planner.Notes.SaveAsync();
         foreach (var widget in widgets) await widget.FlushAsync();
