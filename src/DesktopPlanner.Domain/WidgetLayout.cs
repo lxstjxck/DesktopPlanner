@@ -5,6 +5,8 @@ public enum WidgetType { Todo, Week, Completed, Inbox, Notes, MonthTracker }
 public sealed class WidgetLayout
 {
     public const string DefaultTrackerId = "00000000000000000000000000000000";
+    public const double MinWidth = 260;
+    public const double MinHeight = 180;
     public int Id { get; set; }
     public WidgetType WidgetType { get; set; }
     // These fields are used only by month-tracker widgets. Keeping them with the
@@ -24,24 +26,38 @@ public sealed class WidgetLayout
     public void Validate()
     {
         if (!double.IsFinite(X) || !double.IsFinite(Y) || !double.IsFinite(Width) || !double.IsFinite(Height)
-            || Width < 260 || Height < 180 || !double.IsFinite(Scale) || Scale < .75 || Scale > 1.75
+            || Width < MinWidth || Height < MinHeight || !double.IsFinite(Scale) || Scale < .75 || Scale > 1.75
             || !double.IsFinite(Opacity) || Opacity < .3 || Opacity > 1)
             throw new ArgumentOutOfRangeException(nameof(WidgetLayout), "Invalid widget geometry or appearance.");
     }
-}
-public sealed record MonitorArea(string Id, double X, double Y, double Width, double Height, double DpiScale, bool IsPrimary);
-public static class LayoutRecovery
-{
-    public static void Recover(WidgetLayout layout, IReadOnlyList<MonitorArea> monitors)
+
+    public WidgetLayout WithBounds(WidgetBounds bounds)
     {
-        layout.Validate();
-        if (monitors.Count == 0) return;
-        var monitor = monitors.FirstOrDefault(m => m.Id == layout.MonitorId)
-            ?? monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors[0];
-        layout.Width = Math.Min(layout.Width, Math.Max(260, monitor.Width / monitor.DpiScale));
-        layout.Height = Math.Min(layout.Height, Math.Max(180, monitor.Height / monitor.DpiScale));
-        layout.X = Math.Clamp(layout.X, monitor.X, monitor.X + Math.Max(0, monitor.Width - layout.Width * monitor.DpiScale));
-        layout.Y = Math.Clamp(layout.Y, monitor.Y, monitor.Y + Math.Max(0, monitor.Height - layout.Height * monitor.DpiScale));
-        layout.MonitorId = monitor.Id;
+        var copy = (WidgetLayout)MemberwiseClone();
+        bounds.ApplyTo(copy);
+        return copy;
     }
+}
+public sealed record MonitorArea(string Id, double X, double Y, double Width, double Height, double DpiScale,
+    bool IsPrimary, string? DeviceIdentity = null)
+{
+    public string Identity => DeviceIdentity ?? "gdi:" + Id.ToUpperInvariant();
+    public ScreenRectangle WorkArea => new(X, Y, X + Width, Y + Height);
+}
+
+public readonly record struct WidgetBounds(double X, double Y, double Width, double Height, string MonitorId)
+{
+    public static WidgetBounds From(WidgetLayout layout) =>
+        new(layout.X, layout.Y, layout.Width, layout.Height, layout.MonitorId);
+
+    public void ApplyTo(WidgetLayout layout)
+    {
+        (layout.X, layout.Y, layout.Width, layout.Height, layout.MonitorId) = (X, Y, Width, Height, MonitorId);
+    }
+
+    public int PixelWidth(double dpi) => Pixels(Width, dpi);
+    public int PixelHeight(double dpi) => Pixels(Height, dpi);
+    private static int Pixels(double size, double dpi) => (int)Math.Min(int.MaxValue, Math.Ceiling(size * dpi - 1e-8));
+    public ScreenRectangle On(MonitorArea monitor) => new(Math.Round(X), Math.Round(Y),
+        Math.Round(X) + PixelWidth(monitor.DpiScale), Math.Round(Y) + PixelHeight(monitor.DpiScale));
 }

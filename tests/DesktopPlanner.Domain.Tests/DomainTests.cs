@@ -14,24 +14,6 @@ public sealed class DomainTests
     [Theory] [InlineData(double.NaN)] [InlineData(double.PositiveInfinity)] [InlineData(.1)] [InlineData(2)]
     public void LayoutRejectsInvalidScale(double scale)
     { var layout = new WidgetLayout { Scale = scale }; Assert.Throws<ArgumentOutOfRangeException>(layout.Validate); }
-    [Fact] public void NegativeMonitorCoordinatesAreValid()
-    {
-        var layout = new WidgetLayout { X = -1500, Y = -300, MonitorId = "left" };
-        LayoutRecovery.Recover(layout, [new("left", -1920, -400, 1920, 1080, 1, false), new("main", 0, 0, 1920, 1080, 1, true)]);
-        Assert.Equal(-1500, layout.X); Assert.Equal(-300, layout.Y);
-    }
-    [Fact] public void MissingMonitorRecoversToPrimaryWithDpi()
-    {
-        var layout = new WidgetLayout { X = -2000, Y = 2000, MonitorId = "unplugged", Width = 800, Height = 600 };
-        LayoutRecovery.Recover(layout, [new("main", 0, 0, 1920, 1080, 1.5, true)]);
-        Assert.Equal("main", layout.MonitorId); Assert.Equal(0, layout.X); Assert.Equal(180, layout.Y);
-    }
-    [Fact] public void OversizedLayoutFitsWorkingArea()
-    {
-        var layout = new WidgetLayout { Width = 2500, Height = 2000 };
-        LayoutRecovery.Recover(layout, [new("main", 0, 0, 1920, 1080, 2, true)]);
-        Assert.Equal(960, layout.Width); Assert.Equal(540, layout.Height);
-    }
     [Fact] public void LayoutRejectsInvisibleOpacityAndInvalidDimensions()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new WidgetLayout { Opacity = 0 }.Validate());

@@ -16,11 +16,18 @@ namespace DesktopPlanner.App;
 public partial class WidgetWindow : UserControl
 {
     public WidgetLayout Layout { get; }
+    internal WidgetBounds LegacyBounds { get; }
     private readonly IPlannerStore store;
     private readonly WindowsOverlayService overlay;
     private readonly MonthTrackerViewModel? monthTracker;
+    private readonly Func<bool> canEditGeometry;
+    private readonly Func<WidgetWindow, WidgetBounds, bool> commitGeometry;
     private readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool initialized, closing, refreshingDesktop, interactionLocked;
+    private bool applyingBounds;
+    private double monitorDpi = 1;
+    private int boundsRevision, resizeRevision;
+    internal bool IsMoving { get; private set; }
     private HwndSource? contentSource;
     private nint hostWindow;
     private bool desktopVisible, desktopPositionPending, desktopPositionWarningLogged;
@@ -29,10 +36,14 @@ public partial class WidgetWindow : UserControl
     public string Title { get; private set; } = "";
     public event Action<Exception>? SaveFailed;
     public event Action? AddTrackerRequested;
-    public WidgetWindow(WidgetLayout layout, PlannerViewModel vm, IPlannerStore store, WindowsOverlayService overlay, MonthTrackerViewModel? monthTracker = null)
+    internal WidgetWindow(WidgetLayout layout, PlannerViewModel vm, IPlannerStore store, WindowsOverlayService overlay,
+        MonthTrackerViewModel? monthTracker, Func<bool> canEditGeometry, Func<WidgetWindow, WidgetBounds, bool> commitGeometry)
     {
         InitializeComponent();
         Layout = layout; this.store = store; this.overlay = overlay; this.monthTracker = monthTracker; DataContext = vm;
+        LegacyBounds = WidgetBounds.From(layout);
+        this.canEditGeometry = canEditGeometry;
+        this.commitGeometry = commitGeometry;
         var title = layout.WidgetType switch { WidgetType.Todo => "Задачи", WidgetType.Notes => "Заметки", WidgetType.Completed => "Готово", WidgetType.Week => "Неделя", WidgetType.MonthTracker => string.IsNullOrWhiteSpace(layout.TrackerTitle) ? "Трекер" : layout.TrackerTitle, _ => "События" };
         Title = Heading.Text = title;
         if (layout.WidgetType == WidgetType.MonthTracker)
@@ -68,15 +79,17 @@ public partial class WidgetWindow : UserControl
         ApplyScale();
         SizeChanged += (_, _) =>
         {
-            if (Handle != 0)
+            if (!applyingBounds && Handle != 0 && overlay.IsNativeWindowAlive(Handle))
             {
                 var dpi = VisualTreeHelper.GetDpi(this);
                 var width = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
                 var height = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
                 overlay.ResizeDesktopWidget(Handle, width, height);
             }
-            ScheduleSave(); RefreshGlass();
+            RefreshGlass();
         };
+        ResizeThumb.DragStarted += (_, _) => resizeRevision = canEditGeometry() ? boundsRevision : -1;
+        ResizeThumb.DragCompleted += FinishResize;
         saveTimer.Tick += async (_, _) => { saveTimer.Stop(); try { await FlushAsync(); } catch (Exception ex) { SaveFailed?.Invoke(ex); } };
         PreviewKeyDown += async (_, e) =>
         {
@@ -85,6 +98,7 @@ public partial class WidgetWindow : UserControl
                 if (current is EventEditor) return;
             e.Handled = true; await vm.Calendar.UndoCommand.ExecuteAsync(null);
         };
+        initialized = true;
     }
     public void SetVisible(bool visible)
     {
@@ -115,10 +129,9 @@ public partial class WidgetWindow : UserControl
     {
         var parent = overlay.GetDesktopParent();
         if (parent == 0) return;
-        var monitor = overlay.GetMonitors().FirstOrDefault(area => area.Id == Layout.MonitorId);
-        var scale = monitor?.DpiScale ?? 1;
-        var physicalWidth = (int)Math.Ceiling(Width * scale);
-        var physicalHeight = (int)Math.Ceiling(Height * scale);
+        var bounds = WidgetBounds.From(Layout);
+        var physicalWidth = bounds.PixelWidth(monitorDpi);
+        var physicalHeight = bounds.PixelHeight(monitorDpi);
         var parameters = new HwndSourceParameters("DesktopPlannerWidget", physicalWidth, physicalHeight)
         {
             ParentWindow = parent,
@@ -135,7 +148,6 @@ public partial class WidgetWindow : UserControl
         desktopPositionPending = true;
         PositionDesktopHost();
         if (interactionLocked) SetInteractionLock(true);
-        initialized = true;
         RefreshGlass();
     }
     private void PositionDesktopHost()
@@ -195,13 +207,13 @@ public partial class WidgetWindow : UserControl
     {
         var point = e.GetPosition(GlassRoot);
         Specular.Center = Specular.GradientOrigin = new Point(point.X / Math.Max(1, GlassRoot.ActualWidth), point.Y / Math.Max(1, GlassRoot.ActualHeight));
-    }    public void ApplyPreset(WidgetLayout preset)
+    }
+    internal void ApplyPreset(WidgetLayout preset, double dpi)
     {
         if (Layout.IsPositionLocked) return;
-        Layout.X = preset.X; Layout.Y = preset.Y; Layout.Width = preset.Width; Layout.Height = preset.Height;
-        Layout.Scale = preset.Scale; Layout.Opacity = preset.Opacity; Layout.MonitorId = preset.MonitorId;
-        Width = preset.Width; Height = preset.Height; ApplyBackgroundOpacity(); ApplyScale();
-        if (Handle != 0) overlay.Place(Handle, preset.X, preset.Y);
+        ApplyDisplayBounds(WidgetBounds.From(preset), dpi);
+        Layout.Scale = preset.Scale; Layout.Opacity = preset.Opacity;
+        ApplyBackgroundOpacity(); ApplyScale();
         ScheduleSave();
     }
     public void SetInteractionLock(bool locked)
@@ -216,31 +228,37 @@ public partial class WidgetWindow : UserControl
         Layout.IsPositionLocked = locked;
         ApplyScale(); ScheduleSave();
     }
-    public void Recover()
+    internal void ApplyDisplayBounds(WidgetBounds bounds, double dpi)
     {
-        LayoutRecovery.Recover(Layout, overlay.GetMonitors());
-        Width = Layout.Width; Height = Layout.Height;
-        if (Handle != 0) overlay.Place(Handle, Layout.X, Layout.Y);
-        ScheduleSave();
+        boundsRevision++;
+        monitorDpi = dpi;
+        bounds.ApplyTo(Layout);
+        applyingBounds = true;
+        try
+        {
+            Width = bounds.Width; Height = bounds.Height;
+            if (Handle != 0 && overlay.IsDesktopOwned(Handle))
+            {
+                overlay.Place(Handle, bounds.X, bounds.Y);
+                overlay.ResizeDesktopWidget(Handle, bounds.PixelWidth(dpi), bounds.PixelHeight(dpi));
+            }
+        }
+        finally { applyingBounds = false; }
     }
     private void ScheduleSave() { if (!initialized || closing) return; saveTimer.Stop(); saveTimer.Start(); }
-    public async Task FlushAsync()
+    public Task FlushAsync()
     {
         saveTimer.Stop();
-        if (Handle != 0 && initialized && overlay.IsNativeWindowAlive(Handle))
-        {
-            var position = overlay.GetPosition(Handle);
-            Layout.X = position.X; Layout.Y = position.Y; Layout.MonitorId = position.MonitorId;
-            Layout.Width = ActualWidth > 0 ? ActualWidth : Width; Layout.Height = ActualHeight > 0 ? ActualHeight : Height;
-        }
-        await store.SaveLayoutAsync(Layout);
+        // Keep legacy coordinates available even if a screen is missing during the first upgrade.
+        // Geometry edits are written separately, using the settled display profile.
+        return store.SaveLayoutAsync(Layout.WithBounds(LegacyBounds));
     }
     public void CloseForExit() { saveTimer.Stop(); closing = true; ReleaseHost(); }
     public void PrepareForRemoval() { saveTimer.Stop(); closing = true; IsEnabled = false; }
     public void CancelRemoval() { closing = false; IsEnabled = true; ScheduleSave(); }
     private void MoveWindow(object sender, MouseButtonEventArgs e)
     {
-        if (Layout.IsPositionLocked || e.ChangedButton != MouseButton.Left) return;
+        if (Layout.IsPositionLocked || !canEditGeometry() || e.ChangedButton != MouseButton.Left) return;
         if (e.OriginalSource is DependencyObject source)
         {
             for (var current = source; current is not null && current != Header; current = VisualTreeHelper.GetParent(current))
@@ -248,15 +266,37 @@ public partial class WidgetWindow : UserControl
         }
         if (Handle == 0) return;
         e.Handled = true;
-        var pointer = Forms.Cursor.Position;
-        overlay.DragDesktopOwned(Handle, pointer.X, pointer.Y);
-        ScheduleSave();
+        var handle = Handle;
+        IsMoving = true;
+        try
+        {
+            var before = overlay.GetPosition(handle);
+            var pointer = Forms.Cursor.Position;
+            overlay.DragDesktopOwned(handle, pointer.X, pointer.Y);
+            if (handle != Handle || !overlay.IsNativeWindowAlive(handle)) return;
+            var after = overlay.GetPosition(handle);
+            if (before != after)
+                commitGeometry(this, WidgetBounds.From(Layout) with { X = after.X, Y = after.Y, MonitorId = after.MonitorId });
+        }
+        catch (Exception ex) { SaveFailed?.Invoke(ex); }
+        finally { IsMoving = false; }
     }
     private void ResizeWidget(object sender, DragDeltaEventArgs e)
     {
-        if (Layout.IsPositionLocked) return;
+        if (Layout.IsPositionLocked || resizeRevision != boundsRevision || !canEditGeometry()) return;
         Width = Math.Max(MinWidth, ActualWidth + e.HorizontalChange);
         Height = Math.Max(MinHeight, ActualHeight + e.VerticalChange);
+    }
+    private void FinishResize(object sender, DragCompletedEventArgs e)
+    {
+        if (resizeRevision != boundsRevision || (Width == Layout.Width && Height == Layout.Height)) return;
+        try
+        {
+            if (!e.Canceled && !Layout.IsPositionLocked
+                && commitGeometry(this, WidgetBounds.From(Layout) with { Width = Width, Height = Height })) return;
+            Width = Layout.Width; Height = Layout.Height;
+        }
+        catch (Exception ex) { SaveFailed?.Invoke(ex); }
     }
     private void ApplyScale()
     {

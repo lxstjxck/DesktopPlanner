@@ -70,26 +70,33 @@ public partial class App : System.Windows.Application
             planner = services.GetRequiredService<PlannerViewModel>();
             overlay = services.GetRequiredService<WindowsOverlayService>();
             await planner.LoadAsync();
-            var monitors = overlay.GetMonitors();
-            var primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.First();
+            activeMonitors = await ReadStartupMonitorsAsync();
+            var primary = activeMonitors.FirstOrDefault(m => m.IsPrimary) ?? activeMonitors.First();
             await store.ApplyLayoutPresetAsync(ReferenceLayout.Create(primary), ReferenceLayout.Version);
             var layouts = await store.GetLayoutsAsync();
+            displayLayoutStore = new(store);
+            displayProfiles = await displayLayoutStore.LoadAsync();
+            if (!DisplayLayoutProfiles.SameSnapshot(activeMonitors, overlay.GetMonitors()))
+                activeMonitors = await ReadStartupMonitorsAsync();
             foreach (var type in Enum.GetValues<WidgetType>().Where(type => type != WidgetType.MonthTracker))
+                if (!layouts.Any(layout => layout.WidgetType == type)) layouts.Add(CreateDefaultLayout(type, activeMonitors));
+            layouts = layouts.OrderBy(layout => layout.WidgetType == WidgetType.MonthTracker).ThenBy(layout => layout.Id)
+                .Select(ValidateLayout).ToList();
+            if (displayProfiles.SeedLegacy(layouts, activeMonitors)) await displayLayoutStore.SaveAsync(displayProfiles);
+            var restoredBounds = displayProfiles.Resolve(layouts, activeMonitors);
+            for (var index = 0; index < layouts.Count; index++)
             {
-                var layout = layouts.SingleOrDefault(l => l.WidgetType == type) ?? CreateDefaultLayout(type, monitors);
-                try { LayoutRecovery.Recover(layout, monitors); }
-                catch (ArgumentOutOfRangeException ex)
-                { Log.Warning(ex, "Reset invalid layout {Type}", type); layout = new WidgetLayout { WidgetType = type }; LayoutRecovery.Recover(layout, monitors); }
-                CreateWidget(layout, null);
-            }
-            foreach (var layout in layouts.Where(layout => layout.WidgetType == WidgetType.MonthTracker).OrderBy(layout => layout.Id))
-            {
-                var tracker = layout.TrackerId == WidgetLayout.DefaultTrackerId
-                    ? planner.MonthTracker : new MonthTrackerViewModel(store, layout.TrackerId, layout.TrackerColorHex);
-                tracker.SetColor(layout.TrackerColorHex);
-                if (layout.TrackerId != WidgetLayout.DefaultTrackerId) await tracker.LoadAsync();
-                trackerModels[layout.TrackerId] = tracker;
-                CreateWidget(layout, tracker);
+                var layout = layouts[index];
+                MonthTrackerViewModel? tracker = null;
+                if (layout.WidgetType == WidgetType.MonthTracker)
+                {
+                    tracker = layout.TrackerId == WidgetLayout.DefaultTrackerId
+                        ? planner.MonthTracker : new MonthTrackerViewModel(store, layout.TrackerId, layout.TrackerColorHex);
+                    tracker.SetColor(layout.TrackerColorHex);
+                    if (layout.TrackerId != WidgetLayout.DefaultTrackerId) await tracker.LoadAsync();
+                    trackerModels[layout.TrackerId] = tracker;
+                }
+                CreateWidget(layout, tracker, restoredBounds[index]);
             }
             CreateTray();
 #if DEBUG
@@ -113,7 +120,7 @@ public partial class App : System.Windows.Application
             planner.Notes.Changed += () => { noteTimer.Stop(); noteTimer.Start(); };
             noteTimer.Tick += async (_, _) => { noteTimer.Stop(); try { await planner.Notes.SaveAsync(); } catch (Exception ex) { ShowSaveError(ex); } };
             overlay.InteractionToggleRequested += ToggleInteraction;
-            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
+            StartDisplayLayoutMonitoring();
             Log.Information("DesktopPlanner started with {Count} widgets", widgets.Count);
             if (isolatedSmoke && e.Args.Contains("--verify-note-pages-reopen"))
             {
@@ -194,6 +201,7 @@ public partial class App : System.Windows.Application
                 SmokeDiagnostics.SaveLayoutPreview(widgets, directory);
                 if (e.Args.Contains("--fullscreen-smoke"))
                 {
+                    await VerifyDisplayLayoutSmokeAsync();
                     var hidden = widgets.Single(w => w.Layout.WidgetType == WidgetType.Notes);
                     hidden.SetVisible(false);
                     await SmokeDiagnostics.RunDesktopProbeAsync((process, phase) =>
@@ -288,14 +296,32 @@ public partial class App : System.Windows.Application
         if (monitor is null) return new WidgetLayout { WidgetType = type };
         return ReferenceLayout.Create(monitor).Single(l => l.WidgetType == type);
     }
-    private void CreateWidget(WidgetLayout layout, MonthTrackerViewModel? tracker)
+    private WidgetLayout ValidateLayout(WidgetLayout layout)
     {
-        var widget = new WidgetWindow(layout, planner, store, overlay, tracker);
+        try { layout.Validate(); return layout; }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            Log.Warning(ex, "Reset invalid layout {Type}", layout.WidgetType);
+            var fallback = CreateDefaultLayout(layout.WidgetType, activeMonitors);
+            fallback.TrackerId = layout.TrackerId;
+            fallback.TrackerTitle = layout.TrackerTitle;
+            fallback.TrackerColorHex = layout.TrackerColorHex;
+            fallback.IsVisible = layout.IsVisible;
+            fallback.IsPositionLocked = layout.IsPositionLocked;
+            return fallback;
+        }
+    }
+    private WidgetWindow CreateWidget(WidgetLayout layout, MonthTrackerViewModel? tracker, WidgetBounds bounds)
+    {
+        var widget = new WidgetWindow(layout, planner, store, overlay, tracker, () => !DisplayChangePending, CommitWidgetGeometry);
         widget.SaveFailed += ShowSaveError;
         widget.AddTrackerRequested += AddTrackerAsync;
+        ApplyWidgetBounds(widget, bounds, activeMonitors);
+        widget.SetInteractionLock(interactionLocked);
         widgets.Add(widget);
         tray?.RefreshWidgets();
         widget.RefreshDesktopVisibility();
+        return widget;
     }
     private async void AddTrackerAsync()
     {
@@ -305,7 +331,8 @@ public partial class App : System.Windows.Application
         trackerChangePending = true;
         try
         {
-            var monitors = overlay.GetMonitors();
+            if (!VerifyDisplaySnapshot()) return;
+            var monitors = activeMonitors;
             var primary = monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors[0];
             var layout = CreateDefaultLayout(WidgetType.MonthTracker, monitors);
             var count = widgets.Count(widget => widget.Layout.WidgetType == WidgetType.MonthTracker);
@@ -313,12 +340,17 @@ public partial class App : System.Windows.Application
             if (slot == 0) slot = count + 1;
             layout.TrackerId = Guid.NewGuid().ToString("N"); layout.TrackerTitle = $"Трекер {slot}";
             layout.TrackerColorHex = new[] { "#7EE2A8", "#FFD166", "#FF8FA3" }[slot - 2];
-            layout.X = Math.Min(layout.X + count * 32, primary.X + primary.Width - layout.Width);
-            layout.Y = Math.Min(layout.Y + count * 32, primary.Y + primary.Height - layout.Height);
+            var bounds = WidgetBounds.From(layout);
+            layout.X = Math.Clamp(layout.X + count * 32, primary.X,
+                primary.X + Math.Max(0, primary.Width - bounds.PixelWidth(primary.DpiScale)));
+            layout.Y = Math.Clamp(layout.Y + count * 32, primary.Y,
+                primary.Y + Math.Max(0, primary.Height - bounds.PixelHeight(primary.DpiScale)));
             await store.SaveLayoutAsync(layout);
             var tracker = new MonthTrackerViewModel(store, layout.TrackerId, layout.TrackerColorHex);
             await tracker.LoadAsync(); trackerModels.Add(layout.TrackerId, tracker);
-            CreateWidget(layout, tracker); QueueDesktopRefresh();
+            var widget = CreateWidget(layout, tracker, WidgetBounds.From(layout));
+            RememberWidgetBounds([widget]);
+            QueueDesktopRefresh();
         }
         catch (Exception ex) { ShowSaveError(ex); }
         finally { trackerChangePending = false; }
@@ -337,6 +369,7 @@ public partial class App : System.Windows.Application
             widget.CloseForExit();
             widgets.Remove(widget);
             trackerModels.Remove(id);
+            if (displayProfiles.Remove(WidgetKey.From(widget.Layout))) MarkDisplayProfilesDirty();
             tray?.RefreshWidgets();
             QueueDesktopRefresh();
         }
@@ -348,15 +381,34 @@ public partial class App : System.Windows.Application
         source = new HwndSource(new HwndSourceParameters("DesktopPlanner messages") { ParentWindow = new nint(-3), WindowStyle = 0, Width = 0, Height = 0 });
         source.AddHook(WindowMessage);
         tray = new TrayController(widgets, ToggleInteraction, () => interactionLocked,
-            () => { foreach (var widget in widgets) { widget.Recover(); widget.SetVisible(true); } QueueDesktopRefresh(); },
+            () =>
+            {
+                try
+                {
+                    if (VerifyDisplaySnapshot()) RecoverWidgetBounds(activeMonitors);
+                    foreach (var widget in widgets) widget.SetVisible(true);
+                    QueueDesktopRefresh();
+                }
+                catch (Exception ex) { ShowSaveError(ex); }
+            },
             async () =>
             {
                 try
                 {
-                    var monitors = overlay.GetMonitors();
-                    var presets = ReferenceLayout.Create(monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors[0]);
-                    foreach (var widget in widgets.Where(widget => widget.Layout.WidgetType != WidgetType.MonthTracker || widget.Layout.TrackerId == WidgetLayout.DefaultTrackerId))
-                        widget.ApplyPreset(presets.Single(layout => layout.WidgetType == widget.Layout.WidgetType));
+                    if (!VerifyDisplaySnapshot()) return;
+                    var primary = activeMonitors.FirstOrDefault(m => m.IsPrimary) ?? activeMonitors[0];
+                    var presets = ReferenceLayout.Create(primary);
+                    var arranged = widgets.Where(widget => !widget.Layout.IsPositionLocked &&
+                        (widget.Layout.WidgetType != WidgetType.MonthTracker || widget.Layout.TrackerId == WidgetLayout.DefaultTrackerId)).ToArray();
+                    foreach (var widget in arranged)
+                        widget.ApplyPreset(presets.Single(layout => layout.WidgetType == widget.Layout.WidgetType), primary.DpiScale);
+                    if (DisplayChangePending)
+                    {
+                        reapplyDisplayBounds = true;
+                        return;
+                    }
+                    RememberWidgetBounds(arranged);
+                    await SaveDisplayProfilesAsync();
                     foreach (var widget in widgets) await widget.FlushAsync(); QueueDesktopRefresh();
                 }
                 catch (Exception ex) { ShowSaveError(ex); }
@@ -367,7 +419,7 @@ public partial class App : System.Windows.Application
     private bool desktopRefreshPending;
     private void RecoverDesktopHosts()
     {
-        if (exiting || exitPending || services is null) return;
+        if (exiting || exitPending || services is null || DisplayChangePending || widgets.Any(widget => widget.IsMoving)) return;
         try
         {
             foreach (var widget in widgets) widget.RefreshDesktopVisibility();
@@ -382,7 +434,7 @@ public partial class App : System.Windows.Application
         Dispatcher.BeginInvoke(() =>
         {
             desktopRefreshPending = false;
-            if (exiting || exitPending) return;
+            if (exiting || exitPending || DisplayChangePending || widgets.Any(widget => widget.IsMoving)) return;
             try
             {
                 foreach (var widget in widgets) widget.RefreshDesktopVisibility();
@@ -400,19 +452,7 @@ public partial class App : System.Windows.Application
         foreach (var widget in widgets) widget.SetInteractionLock(locked);
 
     }
-    private async void DisplaySettingsChanged(object? sender, EventArgs e)
-    {
-        try
-        {
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (exiting || exitPending) return;
-                foreach (var widget in widgets) { widget.Recover(); widget.RefreshGlass(); }
-                QueueDesktopRefresh();
-            });
-        }
-        catch (Exception ex) { ShowSaveError(ex); }
-    }    private void ShowSaveError(Exception ex)
+    private void ShowSaveError(Exception ex)
     { Log.Error(ex, "Save or window operation failed"); tray?.Notify("Ошибка: " + ex.Message + " · повторите сохранение перед выходом."); }
     private bool exitPending;
     private void OpenLogs()
@@ -642,6 +682,7 @@ public partial class App : System.Windows.Application
         foreach (var tracker in trackerModels.Values) tracker.EnsureWritesSucceeded();
         await planner.Calendar.FlushViewportAsync();
         await planner.Notes.SaveAsync();
+        await SaveDisplayProfilesAsync();
         foreach (var widget in widgets) await widget.FlushAsync();
     }
 
@@ -717,6 +758,7 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
+        displayTimer.Stop(); profileTimer.Stop();
         source?.RemoveHook(WindowMessage); source?.Dispose(); tray?.Dispose(); noteTimer.Stop(); desktopTimer.Stop();
         services?.Dispose(); instance?.Dispose(); Log.CloseAndFlush(); base.OnExit(e);
     }

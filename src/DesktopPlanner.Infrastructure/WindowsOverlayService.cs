@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using DesktopPlanner.Domain;
 namespace DesktopPlanner.Infrastructure;
 
@@ -56,20 +58,48 @@ public sealed partial class WindowsOverlayService : IDisposable
             var hr = GetDpiForMonitor(monitor, 0, out var x, out _);
             var scale = hr == 0 ? x / 96d : 1;
             result.Add(new MonitorArea(info.Device, info.Work.Left, info.Work.Top,
-                info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top, scale, (info.Flags & 1) != 0));
+                info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top, scale, (info.Flags & 1) != 0,
+                GetMonitorIdentity(info.Device)));
             return true;
         };
         if (!EnumDisplayMonitors(0, 0, callback, 0)) throw new Win32Exception();
-        return result;
+        var duplicates = result.GroupBy(monitor => monitor.Identity).Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToHashSet();
+        return result.Select(monitor => duplicates.Contains(monitor.Identity) ? monitor with { DeviceIdentity = null } : monitor).ToArray();
+    }
+    private static string? GetMonitorIdentity(string device)
+    {
+        // EDD_GET_DEVICE_INTERFACE_NAME returns the monitor interface instead of the GDI source alias.
+        var paths = new SortedSet<string>(StringComparer.Ordinal);
+        for (uint index = 0; ; index++)
+        {
+            var monitor = new DisplayDevice { Size = Marshal.SizeOf<DisplayDevice>() };
+            if (!EnumDisplayDevices(device, index, ref monitor, 1)) break;
+            if ((monitor.StateFlags & 1) != 0 && !string.IsNullOrEmpty(monitor.DeviceId))
+                paths.Add(monitor.DeviceId.ToUpperInvariant());
+        }
+        return paths.Count == 0 ? null : "monitor:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", paths))));
     }
     private static nint GetStyle(nint h) => IntPtr.Size == 8 ? GetWindowLongPtr(h, -20) : GetWindowLong(h, -20);
     public void Dispose() { RestoreDesktopRegion(); if (hotkeyWindow != 0) UnregisterHotKey(hotkeyWindow, 1); hotkeyWindow = 0; }
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct MonitorInfo
     { public int Size; public Rect Monitor, Work; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public uint StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceId;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
     private delegate bool MonitorCallback(nint monitor, nint dc, ref Rect rect, nint data);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorCallback callback, nint data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool EnumDisplayDevices(
+        string device, uint index, ref DisplayDevice displayDevice, uint flags);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
     [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint handle, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool GetWindowRect(nint handle, out Rect rect);

@@ -27,6 +27,7 @@ try {
     if ($logText -notmatch 'Note page probe passed' -or $logText -notmatch 'Note pages and selection survived process restart') { throw 'Missing note page diagnostics' }
     if ($logText -notmatch 'Session-ending probe passed') { throw 'Missing session-ending diagnostics' }
     if ($logText -notmatch 'Dialog contrast probe passed') { throw 'Missing dialog contrast diagnostics' }
+    if ($Fullscreen -and $logText -notmatch 'Display layout probe passed') { throw 'Missing display layout diagnostics' }
     Write-Output "Smoke passed. Database, logs and window images: $env:DESKTOPPLANNER_DATA_DIR"
 }
 finally {

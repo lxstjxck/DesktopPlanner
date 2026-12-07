@@ -30,6 +30,68 @@ public sealed class PersistenceTests : IDisposable
         notes.X = -800; await reopened.SaveLayoutAsync(notes);
         Assert.Equal(2, (await reopened.GetLayoutsAsync()).Count);
     }
+
+    [Fact]
+    public async Task DisplayProfilesSurviveRestartWhileOriginalMonitorIsDisconnected()
+    {
+        var original = new MonitorArea("DISPLAY1", 0, 0, 1920, 1040, 1, true, "original");
+        var secondary = new MonitorArea("DISPLAY2", -1440, 0, 1440, 860, 1.25, false, "secondary");
+        var remaining = secondary with { Id = "DISPLAY1", X = 0, IsPrimary = true };
+        var initial = new WidgetLayout
+        {
+            WidgetType = WidgetType.MonthTracker, TrackerId = "extra", TrackerTitle = "Extra tracker", TrackerColorHex = "#7EE2A8",
+            X = 1250, Y = 40, Width = 380, Height = 310, MonitorId = original.Id, Scale = 1.25, Opacity = .8,
+            IsVisible = false, IsPositionLocked = true
+        };
+        var notes = new WidgetLayout
+        {
+            WidgetType = WidgetType.Notes, X = 100, Y = 40, Width = 380, Height = 310, MonitorId = original.Id
+        };
+        WidgetBounds[] projected;
+        using (var store = NewStore())
+        {
+            await store.InitializeAsync();
+            await store.SaveLayoutAsync(initial);
+            await store.SaveLayoutAsync(notes);
+            var settings = new DisplayLayoutStore(store);
+            var profiles = await settings.LoadAsync();
+            Assert.Empty(profiles.Saved);
+            Assert.True(profiles.SeedLegacy(await store.GetLayoutsAsync(), [original, secondary]));
+            await settings.SaveAsync(profiles);
+            projected = profiles.Resolve([initial, notes], [remaining]);
+        }
+
+        var edited = projected[0] with { X = 650, Y = 280, Width = 320, Height = 250 };
+        using (var store = NewStore())
+        {
+            await store.InitializeAsync();
+            var settings = new DisplayLayoutStore(store);
+            var profiles = await settings.LoadAsync();
+            var layouts = (await store.GetLayoutsAsync()).OrderBy(layout => layout.Id).ToArray();
+            Assert.False(profiles.SeedLegacy(layouts, [remaining]));
+            Assert.Equal(projected, profiles.Resolve(layouts, [remaining]));
+            WidgetLayout[] updated = [initial.WithBounds(edited), notes.WithBounds(projected[1])];
+            HashSet<WidgetKey> editedKeys = [WidgetKey.From(initial)];
+            Assert.True(profiles.Remember(updated, [remaining], editedKeys));
+            Assert.False(profiles.Remember(updated, [remaining], editedKeys));
+            await settings.SaveAsync(profiles);
+        }
+
+        using var reopened = NewStore();
+        await reopened.InitializeAsync();
+        var savedProfiles = await new DisplayLayoutStore(reopened).LoadAsync();
+        var savedLayouts = (await reopened.GetLayoutsAsync()).OrderBy(layout => layout.Id).ToArray();
+        var tracker = savedLayouts[0];
+        Assert.Equal(2, savedProfiles.Saved.Count);
+        Assert.Equal(new[] { edited, projected[1] }, savedProfiles.Resolve(savedLayouts, [remaining]));
+        var reconnected = original with { Id = "DISPLAY5" };
+        Assert.Equal(new[] { initial, notes }.Select(layout => WidgetBounds.From(layout) with { MonitorId = reconnected.Id }),
+            savedProfiles.Resolve(savedLayouts, [secondary, reconnected]));
+        Assert.Equal(WidgetBounds.From(initial), WidgetBounds.From(tracker));
+        Assert.Equal(("extra", "Extra tracker", "#7EE2A8", 1.25, .8, false, true),
+            (tracker.TrackerId, tracker.TrackerTitle, tracker.TrackerColorHex, tracker.Scale, tracker.Opacity,
+                tracker.IsVisible, tracker.IsPositionLocked));
+    }
     [Fact] public async Task TaskLifecycleAndReorderPersist()
     {
         using var store = NewStore(); await store.InitializeAsync(); var service = new PlannerService(store);
