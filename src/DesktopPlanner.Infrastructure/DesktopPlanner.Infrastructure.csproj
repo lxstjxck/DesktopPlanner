@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\DesktopPlanner.Application\DesktopPlanner.Application.csproj" />
+    <InternalsVisibleTo Include="DesktopPlanner.Infrastructure.Tests" />
   </ItemGroup>
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>

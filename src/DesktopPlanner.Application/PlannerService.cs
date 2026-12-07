@@ -3,7 +3,7 @@ namespace DesktopPlanner.Application;
 
 public sealed class PlannerService(IPlannerStore store)
 {
-    public Task ResetDataAsync() => store.ResetDataAsync();
+    public Task<NotePage> ResetDataAsync() => store.ResetDataAsync();
     public Task<List<TaskItem>> GetTasksAsync() => store.GetTasksAsync();
     public async Task AddAsync(string title)
     {
@@ -26,8 +26,8 @@ public sealed class PlannerService(IPlannerStore store)
     }
     public Task DeleteAsync(TaskItem task) => store.DeleteTaskAsync(task.Id);
     public Task ReorderAsync(IReadOnlyList<Guid> ids) => store.SaveTaskOrderAsync(ids);
-    public Task<string> GetNoteAsync() => store.GetNoteAsync();
-    public Task SaveNoteAsync(string text) => store.SaveNoteAsync(text);
+    public Task<NotePagesState> GetNotePagesAsync() => store.GetNotePagesAsync();
+    public Task SaveNotePagesAsync(NotePagesState state) => store.SaveNotePagesAsync(state);
 }
 public static class SchedulingService
 {

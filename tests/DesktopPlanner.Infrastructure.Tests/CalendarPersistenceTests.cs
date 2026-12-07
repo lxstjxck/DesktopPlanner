@@ -65,17 +65,22 @@ public sealed class CalendarPersistenceTests : IDisposable
             await db.GetService<IMigrator>().MigrateAsync(DatabaseMigrator.Baseline);
             await db.Database.ExecuteSqlRawAsync("DROP TABLE __EFMigrationsHistory;");
             db.Tasks.Add(new TaskItem { Title = "Preserved", IsCompleted = true });
-            db.Notes.Add(new Note { Text = "Existing note" });
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO Notes (Id, Text) VALUES (1, 'Existing note');");
             await db.Database.ExecuteSqlRawAsync("INSERT INTO Layouts (WidgetType, X, Y, Width, Height, Scale, Opacity, MonitorId, IsVisible, IsPositionLocked) VALUES (4, -400, 60, 340, 360, 1, 0.94, '', 0, 0);");
             await db.SaveChangesAsync();
         }
         await store.InitializeAsync();
         Assert.Equal("Preserved", (await store.GetTasksAsync()).Single().Title);
-        Assert.Equal("Existing note", await store.GetNoteAsync()); Assert.False((await store.GetLayoutsAsync()).Single().IsVisible);
+        var notes = await store.GetNotePagesAsync();
+        var firstPage = Assert.Single(notes.Pages);
+        Assert.Equal("Existing note", firstPage.Text);
+        Assert.Equal(0, firstPage.Position);
+        Assert.Equal(firstPage.Id, notes.ActivePageId);
+        Assert.False((await store.GetLayoutsAsync()).Single().IsVisible);
         var backup = Assert.Single(Directory.GetFiles(directory, "*.backup-*.db"));
         await using (var connection = new SqliteConnection($"Data Source={backup}"))
         { await connection.OpenAsync(); using var command = connection.CreateCommand(); command.CommandText = "SELECT Text FROM Notes"; Assert.Equal("Existing note", await command.ExecuteScalarAsync()); }
-        await using (var db = store.CreateContext()) Assert.Equal(6, (await db.Database.GetAppliedMigrationsAsync()).Count());
+        await using (var db = store.CreateContext()) Assert.Contains("20261207143314_NotePages", await db.Database.GetAppliedMigrationsAsync());
         await store.InitializeAsync(); Assert.Single(Directory.GetFiles(directory, "*.backup-*.db"));
     }
     [Fact] public async Task UnknownSchemaIsRejectedWithoutChangingRows()
@@ -94,7 +99,7 @@ public sealed class CalendarPersistenceTests : IDisposable
     {
         using var store = NewStore(); await store.InitializeAsync();
         await using var db = store.CreateContext();
-        Assert.Equal(6, (await db.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.Equal(db.Database.GetMigrations(), await db.Database.GetAppliedMigrationsAsync());
         Assert.Empty(await db.Database.GetPendingMigrationsAsync()); Assert.False(db.Database.HasPendingModelChanges());
     }
     [Fact] public async Task StaleTodoCompletionDoesNotEraseCalendarSchedule()

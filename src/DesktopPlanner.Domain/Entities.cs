@@ -47,7 +47,7 @@ public sealed class CalendarEvent
         Start = start; End = end; LastModified = DateTime.UtcNow;
     }
 }
-public sealed class Note { public int Id { get; set; } = 1; public string Text { get; set; } = ""; }
+public sealed record NotePage(Guid Id, int Position, string Text);
 public sealed class AppSetting { public string Key { get; set; } = ""; public string Value { get; set; } = ""; }
 public sealed class CalendarAccount
 {

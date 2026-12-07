@@ -9,15 +9,21 @@ public sealed class PersistenceTests : IDisposable
     private SqlitePlannerStore NewStore() => new(Path.Combine(directory, "test.db"));
     [Fact] public async Task LayoutAndNotesSurviveNewStoreInstance()
     {
+        Guid secondPageId;
         using (var store = NewStore())
         {
             await store.InitializeAsync();
-            await store.SaveNoteAsync("First\nSecond — тест");
+            var first = Assert.Single((await store.GetNotePagesAsync()).Pages);
+            var second = new NotePage(Guid.NewGuid(), 1, "Second page");
+            secondPageId = second.Id;
+            await store.SaveNotePagesAsync(new NotePagesState([first with { Text = "First\nSecond — тест" }, second], second.Id));
             await store.SaveLayoutAsync(new WidgetLayout { WidgetType = WidgetType.Notes, X = -900, Y = 100, MonitorId = "left", Scale = 1.5, Opacity = .6, IsVisible = false, IsPositionLocked = true });
             await store.SaveLayoutAsync(new WidgetLayout { WidgetType = WidgetType.Todo });
         }
         using var reopened = NewStore(); await reopened.InitializeAsync();
-        Assert.Equal("First\nSecond — тест", await reopened.GetNoteAsync());
+        var state = await reopened.GetNotePagesAsync();
+        Assert.Equal(["First\nSecond — тест", "Second page"], state.Pages.Select(page => page.Text));
+        Assert.Equal(secondPageId, state.ActivePageId);
         var layouts = await reopened.GetLayoutsAsync(); Assert.Equal(2, layouts.Count);
         var notes = layouts.Single(l => l.WidgetType == WidgetType.Notes);
         Assert.Equal(-900, notes.X); Assert.Equal(1.5, notes.Scale); Assert.False(notes.IsVisible); Assert.True(notes.IsPositionLocked);
@@ -61,8 +67,15 @@ public sealed class PersistenceTests : IDisposable
     [Fact] public async Task ConcurrentNoteWritesAreSerialized()
     {
         using var store = NewStore(); await store.InitializeAsync();
-        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => store.SaveNoteAsync(i.ToString())));
-        Assert.Equal("19", await store.GetNoteAsync());
+        var first = Assert.Single((await store.GetNotePagesAsync()).Pages);
+        var second = new NotePage(Guid.NewGuid(), 1, "Delete me");
+        var save = store.SaveNotePagesAsync(new NotePagesState([first with { Text = "Before" }, second], second.Id));
+        var delete = store.SaveNotePagesAsync(new NotePagesState([first with { Text = "After" }], first.Id));
+        await Task.WhenAll(save, delete);
+        var state = await store.GetNotePagesAsync();
+        Assert.Equal(first with { Text = "After" }, Assert.Single(state.Pages));
+        Assert.Equal(first.Id, state.ActivePageId);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.SaveNotePagesAsync(new NotePagesState([], Guid.Empty)));
     }
     public void Dispose()
     {

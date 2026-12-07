@@ -14,6 +14,9 @@ try {
     $process = Start-Process -FilePath $executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
     if (-not $process.WaitForExit(30000)) { throw "Smoke test timed out; inspect process $($process.Id) and logs in $env:DESKTOPPLANNER_DATA_DIR" }
     if ($process.ExitCode -ne 0) { throw "Smoke test exit code: $($process.ExitCode)" }
+    $reopened = Start-Process -FilePath $executable -ArgumentList @('--smoke-test', '--verify-note-pages-reopen') -WindowStyle Hidden -PassThru
+    if (-not $reopened.WaitForExit(30000)) { throw "Notes reopen smoke timed out; inspect process $($reopened.Id)" }
+    if ($reopened.ExitCode -ne 0) { throw "Notes reopen smoke exit code: $($reopened.ExitCode)" }
     foreach ($name in @('Todo', 'MonthTracker', 'Week', 'Completed', 'Inbox', 'Notes')) {
         if (-not (Test-Path -LiteralPath (Join-Path $env:DESKTOPPLANNER_DATA_DIR "$name.png"))) { throw "Missing image: $name" }
     }
@@ -21,6 +24,9 @@ try {
     if ($textLogs.Count -eq 0) { throw 'Missing text logs' }
     $logText = Get-Content -LiteralPath $textLogs[0].FullName -Raw
     if ($logText -notmatch 'Data reset cancelled' -or $logText -notmatch 'All widget data and undo history cleared') { throw 'Missing reset diagnostics' }
+    if ($logText -notmatch 'Note page probe passed' -or $logText -notmatch 'Note pages and selection survived process restart') { throw 'Missing note page diagnostics' }
+    if ($logText -notmatch 'Session-ending probe passed') { throw 'Missing session-ending diagnostics' }
+    if ($logText -notmatch 'Dialog contrast probe passed') { throw 'Missing dialog contrast diagnostics' }
     Write-Output "Smoke passed. Database, logs and window images: $env:DESKTOPPLANNER_DATA_DIR"
 }
 finally {

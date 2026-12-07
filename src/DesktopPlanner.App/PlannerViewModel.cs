@@ -10,14 +10,12 @@ public sealed class PlannerViewModel : ObservableObject
     private readonly PlannerService service;
     public CalendarViewModel Calendar { get; }
     public MonthTrackerViewModel MonthTracker { get; }
-    private string newTitle = "", noteText = "", status = "Все изменения сохраняются автоматически";
-    private bool loaded;
+    public NotePagesViewModel Notes { get; }
+    private string newTitle = "", status = "Все изменения сохраняются автоматически";
     public ObservableCollection<TaskItem> Todo { get; } = [];
     public ObservableCollection<TaskItem> Completed { get; } = [];
     public string NewTitle { get => newTitle; set => SetProperty(ref newTitle, value); }
-    public string NoteText { get => noteText; set { if (SetProperty(ref noteText, value) && loaded) NoteChanged?.Invoke(); } }
     public string Status { get => status; private set => SetProperty(ref status, value); }
-    public event Action? NoteChanged;
     public IAsyncRelayCommand AddCommand { get; }
     public IAsyncRelayCommand<TaskItem> CompleteCommand { get; }
     public IAsyncRelayCommand<TaskItem> RestoreCommand { get; }
@@ -26,6 +24,7 @@ public sealed class PlannerViewModel : ObservableObject
     public PlannerViewModel(PlannerService service, CalendarViewModel calendar, MonthTrackerViewModel monthTracker)
     {
         this.service = service; Calendar = calendar; MonthTracker = monthTracker; Calendar.CalendarChanged += RefreshAsync;
+        Notes = new NotePagesViewModel(service);
         AddCommand = new AsyncRelayCommand(() => Guard(async () => { var title = NewTitle; await service.AddAsync(title); if (NewTitle == title) NewTitle = ""; await RefreshAsync(); }));
         CompleteCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, service.CompleteAsync));
         RestoreCommand = new AsyncRelayCommand<TaskItem>(t => Mutate(t, service.RestoreAsync));
@@ -39,20 +38,15 @@ public sealed class PlannerViewModel : ObservableObject
             await Calendar.ShowTaskAsync(current);
         }), task => task?.CalendarEventId is not null && task.ScheduledStart is not null && !task.IsCompleted);
     }
-    public async Task LoadAsync() { NoteText = await service.GetNoteAsync(); await RefreshAsync(); await Calendar.LoadAsync(); await MonthTracker.LoadAsync(); loaded = true; }
+    public async Task LoadAsync() { await Notes.LoadAsync(); await RefreshAsync(); await Calendar.LoadAsync(); await MonthTracker.LoadAsync(); }
     public async Task ResetDataAsync()
     {
         // The app disables input and drains pending commands before resetting.
-        await service.ResetDataAsync();
-        loaded = false;
-        try
-        {
-            Todo.Clear(); Completed.Clear(); NewTitle = ""; NoteText = "";
-            Calendar.ClearAfterReset();
-            MonthTracker.ClearAfterReset();
-            Status = "Все данные удалены";
-        }
-        finally { loaded = true; }
+        await Notes.ResetAsync();
+        Todo.Clear(); Completed.Clear(); NewTitle = "";
+        Calendar.ClearAfterReset();
+        MonthTracker.ClearAfterReset();
+        Status = "Все данные удалены";
     }
     private async Task Mutate(TaskItem? task, Func<TaskItem, Task> operation)
     { if (task is not null) await Guard(async () => { await operation(task); await RefreshAsync(); await Calendar.RefreshAsync(); }); }
@@ -61,9 +55,16 @@ public sealed class PlannerViewModel : ObservableObject
         try { await action(); Status = "Сохранено"; }
         catch (Exception ex) { Serilog.Log.Error(ex, "Planner operation failed"); Status = "Ошибка сохранения: " + ex.Message; }
     }
-    public async Task SaveNoteAsync() { await service.SaveNoteAsync(NoteText); Status = "Заметка сохранена"; }
+    private readonly List<Task> pendingRenames = [];
     public async Task RenameAsync(TaskItem task, string title)
-        => await Guard(async () => { await service.RenameAsync(task, title); await RefreshAsync(); await Calendar.RefreshAsync(); });
+    {
+        var write = Guard(async () => { await service.RenameAsync(task, title); await RefreshAsync(); await Calendar.RefreshAsync(); });
+        pendingRenames.Add(write);
+        try { await write; }
+        finally { pendingRenames.Remove(write); }
+    }
+
+    internal Task FinishRenamesAsync() => Task.WhenAll(pendingRenames.ToArray());
     public Task? ReorderTask { get; private set; }
     public Task ReorderAsync(Guid source, Guid target) => ReorderTask = ReorderCoreAsync(source, target);
     private async Task ReorderCoreAsync(Guid source, Guid target)

@@ -17,9 +17,12 @@ internal sealed class TrayController : IDisposable
     private readonly List<MenuItem> widgetItems = [];
     private MenuItem? confirmationItem;
     private bool deleteInProgress;
+    internal bool LayoutOperationPending { get; private set; }
+    internal void CloseMenu() => menu.IsOpen = false;
     private readonly IReadOnlyList<WidgetWindow> widgets;
     private readonly Func<WidgetWindow, Task> deleteTracker;
-    public TrayController(IReadOnlyList<WidgetWindow> widgets, Action toggleLock, Func<bool> isLocked, Action restore, Func<Task> arrange, Func<WidgetWindow, Task> deleteTracker, Func<Task> reset, Action openLogs, Func<Task> exit)
+    public TrayController(IReadOnlyList<WidgetWindow> widgets, Action toggleLock, Func<bool> isLocked, Action restore, Func<Task> arrange, Func<WidgetWindow, Task> deleteTracker, Func<Task> reset, Action openLogs, Func<Task> exit,
+        Func<Task> checkUpdates, Func<bool> lifecycleBusy)
     {
         this.widgets = widgets;
         this.deleteTracker = deleteTracker;
@@ -46,6 +49,8 @@ internal sealed class TrayController : IDisposable
         var pinned = new MenuItem { Header = "Закрепить все виджеты", IsCheckable = true };
         pinned.Click += async (_, _) =>
         {
+            if (lifecycleBusy()) return;
+            LayoutOperationPending = true;
             pinned.IsEnabled = false;
             try
             {
@@ -55,12 +60,18 @@ internal sealed class TrayController : IDisposable
                 foreach (var widget in widgets) await widget.FlushAsync();
             }
             catch (Exception ex) { Notify("Не удалось сохранить закрепление виджетов: " + ex.Message); }
-            finally { pinned.IsChecked = widgets.All(w => w.Layout.IsPositionLocked); pinned.IsEnabled = true; }
+            finally { LayoutOperationPending = false; pinned.IsChecked = widgets.All(w => w.Layout.IsPositionLocked); pinned.IsEnabled = true; }
         };
         menu.Opened += (_, _) => pinned.IsChecked = widgets.All(w => w.Layout.IsPositionLocked);
         menu.Items.Add(pinned);
         AddAction("Вернуть виджеты на экраны", (_, _) => restore());
-        var arrangeItem = AddAction("Сбросить расположение виджетов", async (_, _) => await arrange());
+        var arrangeItem = AddAction("Сбросить расположение виджетов", async (_, _) =>
+        {
+            if (lifecycleBusy()) return;
+            LayoutOperationPending = true;
+            try { await arrange(); }
+            finally { LayoutOperationPending = false; }
+        });
         menu.Opened += (_, _) => arrangeItem.IsEnabled = !widgets.Any(w => w.Layout.IsPositionLocked);
         var startup = new MenuItem { Header = "Запускать вместе с Windows", IsCheckable = true };
         startup.IsEnabled = Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR") is null;
@@ -77,6 +88,12 @@ internal sealed class TrayController : IDisposable
         menu.Items.Add(startup);
         menu.Items.Add(new Separator());
         AddAction("Открыть папку логов", (_, _) => openLogs());
+        AddAction("Проверить обновления", async (_, _) =>
+        {
+            menu.IsOpen = false;
+            await menu.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            await checkUpdates();
+        });
         AddAction("Сбросить все данные…", async (_, _) =>
         {
             menu.IsOpen = false;
@@ -87,7 +104,11 @@ internal sealed class TrayController : IDisposable
         AddAction("Сохранить и выйти", async (_, _) => await exit());
         icon = new Forms.NotifyIcon { Text = "DesktopPlanner — виджеты рабочего стола", Icon = calendarIcon, Visible = true };
         menu.Opened += (_, _) => { if (PresentationSource.FromVisual(menu) is HwndSource source) SetForegroundWindow(source.Handle); };
-        icon.MouseClick += (_, e) => { if (e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right) { menu.IsOpen = false; menu.IsOpen = true; } };
+        icon.MouseClick += (_, e) =>
+        {
+            if (!lifecycleBusy() && e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right)
+            { menu.IsOpen = false; menu.IsOpen = true; }
+        };
     }
     public void RefreshWidgets()
     {

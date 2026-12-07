@@ -85,13 +85,23 @@ public sealed class CalendarViewModel : ObservableObject
         NewTitle = ""; NewDescription = ""; Events = []; Inbox = [];
         LastOperationSucceeded = true; Status = "Все данные удалены";
     }
-    public Task SaveViewportAsync() => Queue(async () =>
+    public Task SaveViewportAsync() => Queue(SaveViewportCoreAsync, false);
+
+    public async Task FlushViewportAsync()
+    {
+        await WhenIdleAsync();
+        await operationGate.WaitAsync();
+        try { await SaveViewportCoreAsync(); }
+        finally { operationGate.Release(); }
+    }
+
+    private async Task SaveViewportCoreAsync()
     {
         if (!viewportDirty) return;
         var value = new Viewport(ScrollHour, DetailedGrid);
         await service.SaveViewportAsync(System.Text.Json.JsonSerializer.Serialize(value));
         if (value == new Viewport(ScrollHour, DetailedGrid)) viewportDirty = false;
-    }, false);
+    }
     public Task EditAsync(Guid id, EventEdit edit) => Queue(async () =>
     { await service.UpdateAsync(id, edit); await AfterMutationAsync(); });
     public Task SetColorAsync(Guid id, string? colorHex) => Queue(async () =>

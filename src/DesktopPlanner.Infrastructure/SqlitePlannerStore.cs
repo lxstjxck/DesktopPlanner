@@ -9,7 +9,7 @@ public sealed class PlannerDbContext(DbContextOptions<PlannerDbContext> options)
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
     public DbSet<CalendarEvent> Events => Set<CalendarEvent>();
     public DbSet<WidgetLayout> Layouts => Set<WidgetLayout>();
-    public DbSet<Note> Notes => Set<Note>();
+    public DbSet<NotePage> NotePages => Set<NotePage>();
     public DbSet<HabitDayMark> HabitDayMarks => Set<HabitDayMark>();
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -46,17 +46,21 @@ public sealed partial class SqlitePlannerStore(string path) : IPlannerStore, IDi
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
         return true;
     });
-    public Task ResetDataAsync() => Run(async db =>
+    public Task<NotePage> ResetDataAsync() => Run(async db =>
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
         await db.Tasks.ExecuteDeleteAsync();
         await db.Events.ExecuteDeleteAsync();
         await db.Set<UnscheduledEvent>().ExecuteDeleteAsync();
-        await db.Notes.ExecuteDeleteAsync();
+        await db.NotePages.ExecuteDeleteAsync();
         await db.HabitDayMarks.ExecuteDeleteAsync();
+        var emptyPage = new NotePage(Guid.NewGuid(), 0, "");
+        db.NotePages.Add(emptyPage);
+        await SetActiveNotePageAsync(db, emptyPage.Id);
+        await db.SaveChangesAsync();
         await transaction.CommitAsync();
         calendarUndo.Clear();
-        return true;
+        return emptyPage;
     });
     public Task<List<TaskItem>> GetTasksAsync() => Run(db => db.Tasks.AsNoTracking().OrderBy(t => t.Order).ToListAsync());
     public Task SaveTaskAsync(TaskItem task) => Run(async db =>
@@ -84,13 +88,6 @@ public sealed partial class SqlitePlannerStore(string path) : IPlannerStore, IDi
         if (ids.Count != tasks.Count || ids.Distinct().Count() != ids.Count || ids.Any(id => !tasks.ContainsKey(id)))
             throw new ArgumentException("Order must contain every active task exactly once.");
         for (var i = 0; i < ids.Count; i++) tasks[ids[i]].Order = i;
-        await db.SaveChangesAsync(); return true;
-    });
-    public Task<string> GetNoteAsync() => Run(async db => (await db.Notes.FindAsync(1))?.Text ?? "");
-    public Task SaveNoteAsync(string text) => Run(async db =>
-    {
-        var note = await db.Notes.FindAsync(1);
-        if (note is null) db.Notes.Add(new Note { Text = text }); else note.Text = text;
         await db.SaveChangesAsync(); return true;
     });
     public Task<List<WidgetLayout>> GetLayoutsAsync() => Run(db => db.Layouts.AsNoTracking().ToListAsync());

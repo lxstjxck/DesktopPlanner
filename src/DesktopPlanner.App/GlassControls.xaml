@@ -2,6 +2,55 @@
  <LinearGradientBrush x:Key="GlassMenuSurface" StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#F04F647B"/><GradientStop Color="#F027384E" Offset="1"/></LinearGradientBrush>
  <LinearGradientBrush x:Key="GlassEdge" StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#A0FFFFFF"/><GradientStop Color="#20FFFFFF" Offset=".5"/><GradientStop Color="#60A4CFF4" Offset="1"/></LinearGradientBrush>
  <SolidColorBrush x:Key="GlassAccent" Color="#8FC3F7"/>
+ <SolidColorBrush x:Key="DialogBackground" Color="#232F3F"/>
+ <SolidColorBrush x:Key="DialogForeground" Color="#FAFCFF"/>
+ <SolidColorBrush x:Key="DialogSecondaryText" Color="#E3EDF9"/>
+ <SolidColorBrush x:Key="DialogWarningText" Color="#FFD7DC"/>
+ <Style x:Key="GlassDialogCard" TargetType="Border">
+  <Setter Property="Margin" Value="12"/>
+  <Setter Property="Padding" Value="20"/>
+  <Setter Property="CornerRadius" Value="15"/>
+  <Setter Property="Background" Value="{StaticResource GlassMenuSurface}"/>
+  <Setter Property="BorderBrush" Value="{StaticResource GlassEdge}"/>
+  <Setter Property="BorderThickness" Value="1"/>
+ </Style>
+ <Style x:Key="GlassDialogButton" TargetType="Button">
+  <Setter Property="Background" Value="#34485F"/>
+  <Setter Property="Foreground" Value="{StaticResource DialogForeground}"/>
+  <Setter Property="MinWidth" Value="100"/>
+  <Setter Property="MinHeight" Value="34"/>
+  <Setter Property="Margin" Value="2"/>
+  <Setter Property="Padding" Value="10,5"/>
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Border x:Name="Surface" CornerRadius="11" Background="{TemplateBinding Background}"
+      BorderThickness="1.5" BorderBrush="Transparent">
+      <Grid>
+       <Border x:Name="State" CornerRadius="9" IsHitTestVisible="False"/>
+       <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center"
+        VerticalAlignment="Center" RecognizesAccessKey="True"/>
+      </Grid>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="State" Property="Background" Value="#20FFFFFF"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="State" Property="Background" Value="#26000000"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource GlassAccent}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+       <Setter TargetName="Surface" Property="Background" Value="#29384A"/>
+       <Setter TargetName="State" Property="Background" Value="Transparent"/>
+       <Setter Property="Foreground" Value="#AEBFD2"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key="GlassDialogDangerButton" TargetType="Button" BasedOn="{StaticResource GlassDialogButton}">
+  <Setter Property="Background" Value="#973B48"/>
+ </Style>
  <Style x:Key="TrayDeleteButton" TargetType="Button">
   <Setter Property="Width" Value="24"/><Setter Property="Height" Value="24"/><Setter Property="Cursor" Value="Hand"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">

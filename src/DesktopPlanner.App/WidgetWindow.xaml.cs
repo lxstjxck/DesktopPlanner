@@ -47,7 +47,8 @@ public partial class WidgetWindow : UserControl
         if (layout.WidgetType == WidgetType.MonthTracker && monthTracker is not null)
             Body.Content = new MonthTrackerView { DataContext = monthTracker };
         else { Body.Content = vm; Body.ContentTemplate = (DataTemplate)FindResource(layout.WidgetType.ToString()); }
-        if (layout.WidgetType is WidgetType.Week or WidgetType.Inbox or WidgetType.MonthTracker) Footer.Visibility = Visibility.Collapsed;
+        if (layout.WidgetType is WidgetType.Week or WidgetType.Inbox or WidgetType.MonthTracker or WidgetType.Notes)
+            Footer.Visibility = Visibility.Collapsed;
         Width = layout.Width; Height = layout.Height; ApplyBackgroundOpacity();
         ApplyScale();
         SizeChanged += (_, _) =>

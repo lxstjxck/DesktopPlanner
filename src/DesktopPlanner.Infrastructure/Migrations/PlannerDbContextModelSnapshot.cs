@@ -143,10 +143,13 @@ namespace DesktopPlanner.Infrastructure.Migrations
                     b.ToTable("HabitDayMarks");
                 });
 
-            modelBuilder.Entity("DesktopPlanner.Domain.Note", b =>
+            modelBuilder.Entity("DesktopPlanner.Domain.NotePage", b =>
                 {
-                    b.Property<int>("Id")
+                    b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Text")
@@ -155,7 +158,7 @@ namespace DesktopPlanner.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Notes");
+                    b.ToTable("NotePages");
                 });
 
             modelBuilder.Entity("DesktopPlanner.Domain.SyncMetadata", b =>

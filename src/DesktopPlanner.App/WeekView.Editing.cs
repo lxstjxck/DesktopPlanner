@@ -32,7 +32,7 @@ public partial class WeekView
     {
         Dispatcher.BeginInvoke(() =>
         {
-            if (!IsLoaded || restoringViewport || model?.NavigationTarget is not { } item || ReferenceEquals(appliedNavigation, item)) return;
+            if (!IsLoaded || !IsEnabled || restoringViewport || model?.NavigationTarget is not { } item || ReferenceEquals(appliedNavigation, item)) return;
             appliedNavigation = item;
             if (item.Start < model.WeekStart || item.Start >= model.WeekStart.AddDays(7)) return;
             CloseEditor(); selectedEvent = item.Id;

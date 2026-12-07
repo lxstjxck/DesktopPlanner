@@ -1,8 +1,6 @@
 ﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:DesktopPlanner.App">
  <DataTemplate x:Key="Todo"><local:TodoView/></DataTemplate>
- <DataTemplate x:Key="Notes">
-  <TextBox Background="Transparent" BorderBrush="Transparent" FontSize="15" Text="{Binding NoteText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" IsUndoEnabled="True" UndoLimit="200" VerticalContentAlignment="Top" AutomationProperties.Name="Заметки"/>
- </DataTemplate>
+ <DataTemplate x:Key="Notes"><local:NotesView DataContext="{Binding Notes}"/></DataTemplate>
  <DataTemplate x:Key="Completed">
   <ListBox ItemsSource="{Binding Completed}"><ListBox.ItemTemplate><DataTemplate>
    <Border Background="#12FFFFFF" CornerRadius="9" Padding="8" Margin="0,3"><StackPanel>

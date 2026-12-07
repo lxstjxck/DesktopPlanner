@@ -26,14 +26,26 @@ public partial class App : System.Windows.Application
 
     private Mutex? instance;
     private bool interactionLocked, exiting;
+    private bool updatePending, trackerChangePending;
+    private bool LifecycleBusy => exiting || exitPending || resetPending || updatePending || tray?.LayoutOperationPending == true;
+    private bool applyingUpdate;
+    private static readonly TimeSpan SessionSaveBudget = TimeSpan.FromSeconds(3);
     private HwndSource? source;
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.FirstOrDefault() == UpdateHandoff.Mode)
+        {
+            applyingUpdate = true;
+            Shutdown(await UpdateHandoff.RunAsync(e.Args));
+            return;
+        }
         if (e.Args.Contains("--fullscreen-fixture")) { SmokeDiagnostics.RunFullscreenFixture(this); return; }
         var isolatedSmoke = e.Args.Contains("--smoke-test") && Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR") is not null;
-        instance = new Mutex(true, isolatedSmoke ? $"Local\\DesktopPlanner.Smoke.{Environment.ProcessId}" : "Local\\DesktopPlanner.Foundation", out var created);
-        if (!created) { Shutdown(); return; }
+        if (!isolatedSmoke && UpdateHandoff.IsRunning()) { Shutdown(); return; }
+        instance = new Mutex(true, isolatedSmoke ? $"Local\\DesktopPlanner.Smoke.{Environment.ProcessId}" : UpdateHandoff.InstanceMutex, out var created);
+        if (!created || (!isolatedSmoke && UpdateHandoff.IsRunning())) { Shutdown(); return; }
+        _ = UpdateHandoff.CleanupAsync(e.Args);
         try
         {
             var directory = Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR")
@@ -98,11 +110,27 @@ public partial class App : System.Windows.Application
             };
             QueueDesktopRefresh();
             desktopTimer.Tick += (_, _) => RecoverDesktopHosts(); desktopTimer.Start();
-            planner.NoteChanged += () => { noteTimer.Stop(); noteTimer.Start(); };
-            noteTimer.Tick += async (_, _) => { noteTimer.Stop(); try { await planner.SaveNoteAsync(); } catch (Exception ex) { ShowSaveError(ex); } };
+            planner.Notes.Changed += () => { noteTimer.Stop(); noteTimer.Start(); };
+            noteTimer.Tick += async (_, _) => { noteTimer.Stop(); try { await planner.Notes.SaveAsync(); } catch (Exception ex) { ShowSaveError(ex); } };
             overlay.InteractionToggleRequested += ToggleInteraction;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
             Log.Information("DesktopPlanner started with {Count} widgets", widgets.Count);
+            if (isolatedSmoke && e.Args.Contains("--verify-note-pages-reopen"))
+            {
+                var savedNotes = await store.GetNotePagesAsync();
+                if (!savedNotes.Pages.Select(page => page.Text).SequenceEqual(SmokeDiagnostics.RestartNotes)
+                    || planner.Notes.ActivePageId != savedNotes.Pages[1].Id || planner.Notes.Text != SmokeDiagnostics.RestartNotes[1])
+                    throw new InvalidOperationException("Note pages or selection did not survive process restart");
+                using var viewport = System.Text.Json.JsonDocument.Parse(await store.GetSettingAsync("CalendarViewport") ?? "{}");
+                if (!(await store.GetTasksAsync()).Any(task => task.Title == "Pending shutdown task")
+                    || !(await store.GetHabitDayMarksAsync(WidgetLayout.DefaultTrackerId, DateTime.Today, DateTime.Today.AddDays(1))).Any()
+                    || !(await store.GetLayoutsAsync()).Single(layout => layout.WidgetType == WidgetType.Notes).IsPositionLocked
+                    || viewport.RootElement.GetProperty("Hour").GetDouble() != 9)
+                    throw new InvalidOperationException("Pending task, tracker, layout or calendar viewport did not survive session ending");
+                Log.Information("Note pages and selection survived process restart");
+                await ExitAsync();
+                return;
+            }
             if (e.Args.Contains("--smoke-test"))
             {
                 if (Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR") is null)
@@ -113,8 +141,8 @@ public partial class App : System.Windows.Application
                 await planner.CompleteCommand.ExecuteAsync(completedTask);
                 await planner.RestoreCommand.ExecuteAsync(planner.Completed.First(t => t.Id == completedTask.Id));
                 await planner.CompleteCommand.ExecuteAsync(planner.Todo.First(t => t.Id == completedTask.Id));
-                planner.NoteText = "На этой неделе\n\n• Выбрать главное\n• Оставить время для отдыха\n\nЗаметки сохраняются автоматически.";
-                await planner.SaveNoteAsync();
+                planner.Notes.Text = "На этой неделе\n\n• Выбрать главное\n• Оставить время для отдыха\n\nЗаметки сохраняются автоматически.";
+                await SmokeDiagnostics.VerifyNotePagesAsync(widgets.Single(w => w.Layout.WidgetType == WidgetType.Notes), store, directory);
                 var calendar = planner.Calendar;
                 await planner.MonthTracker.ToggleDayCommand.ExecuteAsync(DateTime.Today);
                 if (!(await store.GetHabitDayMarksAsync(WidgetLayout.DefaultTrackerId, DateTime.Today, DateTime.Today.AddDays(1))).Any()) throw new InvalidOperationException("Month tracker mark was not saved");
@@ -202,18 +230,46 @@ public partial class App : System.Windows.Application
                 ToggleInteraction(); ToggleInteraction();
                 // Exercise reset only against the isolated smoke-test database.
                 var taskCount = planner.Todo.Count + planner.Completed.Count;
-                await SmokeDiagnostics.VerifyResetDialogAsync(ResetDataAsync, QueueDesktopRefresh, false);
+                await SmokeDiagnostics.VerifyResetDialogAsync(ResetDataAsync, QueueDesktopRefresh, false, directory);
                 if (planner.Todo.Count + planner.Completed.Count != taskCount || (await store.GetTasksAsync()).Count != taskCount)
                     throw new InvalidOperationException("Cancelling reset changed tasks");
-                await SmokeDiagnostics.VerifyResetDialogAsync(ResetDataAsync, QueueDesktopRefresh, true);
-                if (planner.Todo.Count != 0 || planner.Completed.Count != 0 || planner.NoteText != ""
+                await SmokeDiagnostics.VerifyResetDialogAsync(ResetDataAsync, QueueDesktopRefresh, true, directory);
+                if (planner.Todo.Count != 0 || planner.Completed.Count != 0 || planner.Notes.Text != "" || planner.Notes.CanDelete
                     || planner.Calendar.Events.Count != 0 || planner.Calendar.Inbox.Count != 0
                     || (await store.GetHabitDayMarksAsync(WidgetLayout.DefaultTrackerId, DateTime.Today, DateTime.Today.AddDays(1))).Count != 0)
                     throw new InvalidOperationException("Reset did not clear every widget");
-                await planner.SaveNoteAsync();
-                if ((await store.GetTasksAsync()).Count != 0 || await store.GetNoteAsync() != "" || await store.UndoCalendarAsync())
+                await planner.Notes.SaveAsync();
+                if ((await store.GetTasksAsync()).Count != 0 || (await store.GetNotePagesAsync()).Pages.Single().Text != "" || await store.UndoCalendarAsync())
                     throw new InvalidOperationException("Reset data was restored by a pending save or undo");
-                await ExitAsync();
+                SmokeDiagnostics.VerifyUpdateDialog(directory);
+                // Exercise a veto with pending edits, then the successful session-end path.
+                planner.Notes.Text = SmokeDiagnostics.RestartNotes[0];
+                planner.Notes.AddPageCommand.Execute(null);
+                planner.Notes.Text = SmokeDiagnostics.RestartNotes[1];
+                planner.NewTitle = "Pending shutdown task";
+                _ = planner.AddCommand.ExecuteAsync(null);
+                _ = planner.MonthTracker.ToggleDayCommand.ExecuteAsync(DateTime.Today);
+                widgets.Single(widget => widget.Layout.WidgetType == WidgetType.Notes).SetPositionLocked(true);
+                if (TryPrepareSessionEnd(TimeSpan.Zero))
+                    throw new InvalidOperationException("Session end was accepted before an asynchronous save finished");
+                using var sessionSmokeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (exitPending) await Task.Delay(20, sessionSmokeTimeout.Token);
+                if (widgets.Any(widget => !widget.IsEnabled))
+                    throw new InvalidOperationException("Session veto did not restore widget input");
+                resetPending = true;
+                try
+                {
+                    if (TryPrepareSessionEnd(SessionSaveBudget))
+                        throw new InvalidOperationException("Session end bypassed the reset guard");
+                }
+                finally { resetPending = false; }
+                planner.Notes.Text = "Pending edit";
+                planner.Notes.Text = SmokeDiagnostics.RestartNotes[1];
+                planner.Calendar.SetViewport(9, true);
+                if (!TryPrepareSessionEnd(SessionSaveBudget))
+                    throw new InvalidOperationException("Session end was vetoed after saving the planner");
+                Log.Information("Session-ending probe passed: veto, resumed input, lifecycle guard and saved state");
+                CompleteExit();
             }
         }
         catch (Exception ex) { Log.Fatal(ex, "Startup failed"); if (!e.Args.Contains("--smoke-test")) MessageBox.Show(ex.ToString(), "DesktopPlanner: ошибка запуска"); Shutdown(1); }
@@ -235,8 +291,10 @@ public partial class App : System.Windows.Application
     }
     private async void AddTrackerAsync()
     {
+        if (LifecycleBusy || trackerChangePending) return;
         if (widgets.Count(widget => widget.Layout.WidgetType == WidgetType.MonthTracker) >= 4)
         { tray?.Notify("Можно добавить не более четырёх трекеров."); return; }
+        trackerChangePending = true;
         try
         {
             var monitors = overlay.GetMonitors();
@@ -255,14 +313,16 @@ public partial class App : System.Windows.Application
             CreateWidget(layout, tracker); QueueDesktopRefresh();
         }
         catch (Exception ex) { ShowSaveError(ex); }
+        finally { trackerChangePending = false; }
     }
     private async Task DeleteTrackerAsync(WidgetWindow widget)
     {
         var id = widget.Layout.TrackerId;
-        if (exiting || exitPending || resetPending || !widgets.Contains(widget) || widget.Layout.WidgetType != WidgetType.MonthTracker || id == WidgetLayout.DefaultTrackerId) return;
-        widget.PrepareForRemoval();
+        if (LifecycleBusy || trackerChangePending || !widgets.Contains(widget) || widget.Layout.WidgetType != WidgetType.MonthTracker || id == WidgetLayout.DefaultTrackerId) return;
+        trackerChangePending = true;
         try
         {
+            widget.PrepareForRemoval();
             await widget.FlushAsync();
             if (trackerModels.TryGetValue(id, out var tracker)) await tracker.WhenIdleAsync();
             await store.DeleteTrackerAsync(id);
@@ -273,6 +333,7 @@ public partial class App : System.Windows.Application
             QueueDesktopRefresh();
         }
         catch (Exception ex) { widget.CancelRemoval(); ShowSaveError(ex); }
+        finally { trackerChangePending = false; }
     }
     private void CreateTray()
     {
@@ -291,14 +352,14 @@ public partial class App : System.Windows.Application
                     foreach (var widget in widgets) await widget.FlushAsync(); QueueDesktopRefresh();
                 }
                 catch (Exception ex) { ShowSaveError(ex); }
-            }, DeleteTrackerAsync, ResetDataAsync, OpenLogs, ExitAsync);
+            }, DeleteTrackerAsync, ResetDataAsync, OpenLogs, ExitAsync, CheckUpdatesAsync, () => LifecycleBusy);
         if (!overlay.RegisterShortcut(source.Handle)) tray.Notify("Ctrl+Shift+Space занято. Переключайте блокировку через трей.");
     }    private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     { handled = overlay.ProcessMessage(message, wParam); return 0; }
     private bool desktopRefreshPending;
     private void RecoverDesktopHosts()
     {
-        if (exiting || services is null) return;
+        if (exiting || exitPending || services is null) return;
         try
         {
             foreach (var widget in widgets) widget.RefreshDesktopVisibility();
@@ -308,12 +369,12 @@ public partial class App : System.Windows.Application
     }
     private void QueueDesktopRefresh()
     {
-        if (exiting || desktopRefreshPending) return;
+        if (exiting || exitPending || desktopRefreshPending) return;
         desktopRefreshPending = true;
         Dispatcher.BeginInvoke(() =>
         {
             desktopRefreshPending = false;
-            if (exiting) return;
+            if (exiting || exitPending) return;
             try
             {
                 foreach (var widget in widgets) widget.RefreshDesktopVisibility();
@@ -321,7 +382,10 @@ public partial class App : System.Windows.Application
             catch (Exception ex) { ShowSaveError(ex); }
         }, DispatcherPriority.Normal);
     }
-    private void ToggleInteraction() => SetInteraction(!interactionLocked);
+    private void ToggleInteraction()
+    {
+        if (!exitPending) SetInteraction(!interactionLocked);
+    }
     private void SetInteraction(bool locked)
     {
         interactionLocked = locked;
@@ -334,6 +398,7 @@ public partial class App : System.Windows.Application
         {
             await Dispatcher.InvokeAsync(() =>
             {
+                if (exiting || exitPending) return;
                 foreach (var widget in widgets) { widget.Recover(); widget.RefreshGlass(); }
                 QueueDesktopRefresh();
             });
@@ -354,7 +419,7 @@ public partial class App : System.Windows.Application
     private bool resetPending;
     private async Task ResetDataAsync()
     {
-        if (exiting || exitPending || resetPending) return;
+        if (LifecycleBusy || trackerChangePending) return;
         resetPending = true;
         var resumeNoteTimer = noteTimer.IsEnabled;
         try
@@ -397,25 +462,177 @@ public partial class App : System.Windows.Application
     }
     private async Task ExitAsync()
     {
-        if (exiting || exitPending || resetPending) return;
-        exitPending = true; noteTimer.Stop();
-        foreach (var widget in widgets) widget.IsEnabled = false;
+        if (LifecycleBusy || trackerChangePending) return;
+        try { await SaveAndExitAsync(); }
+        catch (Exception ex) { ShowSaveError(ex); }
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
+        if (LifecycleBusy) return;
+        if (trackerChangePending)
+        {
+            tray?.Notify("Дождитесь сохранения трекера и повторите проверку.");
+            return;
+        }
+        updatePending = true;
         try
         {
-            // Finish user commands before disposing services or closing windows.
-            var commands = new[] { planner.AddCommand.ExecutionTask, planner.CompleteCommand.ExecutionTask,
-                planner.RestoreCommand.ExecutionTask, planner.DeleteCommand.ExecutionTask, planner.ReorderTask }.OfType<Task>();
-            await Task.WhenAll(commands);
-            await planner.Calendar.SaveViewportAsync();
-            await planner.Calendar.WhenIdleAsync();
-            await planner.SaveNoteAsync();
-            foreach (var widget in widgets) await widget.FlushAsync();
-            exiting = true;
-            foreach (var widget in widgets) widget.CloseForExit();
-            Shutdown();
+            var updater = new GitHubUpdates();
+            var current = typeof(App).Assembly.GetName().Version!;
+            var release = await updater.CheckAsync(current, CancellationToken.None);
+            if (release is null)
+            {
+                tray?.Notify($"Обновлений нет. Установлена версия {current.ToString(3)}.");
+                return;
+            }
+
+            var window = new UpdateConfirmationWindow(current, release.Version, release.Notes, async (dialog, progress, token) =>
+            {
+                var executable = UpdateHandoff.RequireInstalledExecutable(Environment.ProcessPath);
+                var id = Guid.NewGuid();
+                var directory = Directory.CreateDirectory(UpdateHandoff.StageDirectory(id));
+                var installer = Path.Combine(directory.FullName, GitHubUpdates.InstallerName(release.Version));
+                var handedOff = false;
+                try
+                {
+                    await updater.DownloadAsync(release, installer, progress, token);
+                    token.ThrowIfCancellationRequested();
+                    dialog.BeginHandoff();
+                    await SaveAndExitAsync(async () =>
+                    {
+                        await UpdateHandoff.StartAsync(id, executable, release);
+                        handedOff = true;
+                        dialog.AllowShutdown();
+                    });
+                }
+                finally
+                {
+                    dialog.EndHandoff();
+                    if (!handedOff)
+                    {
+                        UpdateHandoff.TryDelete(installer);
+                        UpdateHandoff.Cleanup(id);
+                    }
+                }
+            });
+            window.ShowDialog();
+        }
+        catch (Exception ex) { tray?.Notify(UpdateError.Message(ex)); }
+        finally { updatePending = false; }
+    }
+
+    private async Task SaveAndExitAsync(Func<Task>? handoff = null)
+    {
+        SuspendPlannerForExit();
+        try
+        {
+            try
+            {
+                await FlushPlannerStateAsync();
+            }
+            catch (Exception ex) when (handoff is not null)
+            {
+                ShowSaveError(ex);
+                throw new UpdateException("Не удалось сохранить данные. Установщик не запущен. Повторите попытку.");
+            }
+            if (handoff is not null) await handoff();
+            CompleteExit();
+        }
+        finally
+        {
+            if (!exiting) ResumePlannerAfterVeto();
+        }
+    }
+
+    private void SuspendPlannerForExit()
+    {
+        exitPending = true;
+        tray?.CloseMenu();
+        noteTimer.Stop();
+        foreach (var widget in widgets) widget.IsEnabled = false;
+    }
+
+    private async Task FlushPlannerStateAsync()
+    {
+        var commands = new[] { planner.AddCommand.ExecutionTask, planner.CompleteCommand.ExecutionTask,
+            planner.RestoreCommand.ExecutionTask, planner.DeleteCommand.ExecutionTask,
+            planner.ShowInCalendarCommand.ExecutionTask, planner.ReorderTask, planner.FinishRenamesAsync() }.OfType<Task>();
+        await Task.WhenAll(commands);
+        foreach (var tracker in trackerModels.Values) await tracker.WhenIdleAsync();
+        await planner.Calendar.FlushViewportAsync();
+        await planner.Notes.SaveAsync();
+        foreach (var widget in widgets) await widget.FlushAsync();
+    }
+
+    private void CompleteExit()
+    {
+        exiting = true;
+        foreach (var widget in widgets) widget.CloseForExit();
+        Shutdown();
+    }
+
+    private void ResumePlannerAfterVeto()
+    {
+        exitPending = false;
+        foreach (var widget in widgets) widget.IsEnabled = true;
+        noteTimer.Start();
+    }
+
+    private bool TryPrepareSessionEnd(TimeSpan budget)
+    {
+        if (exiting) return true;
+        if (applyingUpdate || LifecycleBusy || trackerChangePending || tray is null) return false;
+
+        SuspendPlannerForExit();
+        var frame = new DispatcherFrame();
+        var save = FlushForSessionEndAsync(frame);
+        if (!save.IsCompleted && budget > TimeSpan.Zero)
+        {
+            // WPF calls Shutdown as soon as the query is accepted. Keep processing UI/DB
+            // continuations until the save finishes or our portion of the OS deadline expires.
+            var timer = new DispatcherTimer(DispatcherPriority.Send) { Interval = budget };
+            timer.Tick += (_, _) => frame.Continue = false;
+            timer.Start();
+            try { Dispatcher.PushFrame(frame); }
+            catch (InvalidOperationException ex) { Log.Warning(ex, "Unable to process the session-ending save"); }
+            finally { timer.Stop(); }
+        }
+
+        if (save.IsCompletedSuccessfully) return true;
+
+        // A veto keeps the container alive. Let outstanding saves finish before re-enabling input.
+        _ = RecoverFromSessionVetoAsync(save);
+        return false;
+    }
+
+    private async Task FlushForSessionEndAsync(DispatcherFrame frame)
+    {
+        try { await FlushPlannerStateAsync(); }
+        finally { frame.Continue = false; }
+    }
+
+    private async Task RecoverFromSessionVetoAsync(Task save)
+    {
+        try
+        {
+            await save;
+            Log.Information("Session-ending save completed after the shutdown query was declined");
         }
         catch (Exception ex) { ShowSaveError(ex); }
-        finally { exitPending = false; if (!exiting) { foreach (var widget in widgets) widget.IsEnabled = true; } }
+        finally { ResumePlannerAfterVeto(); }
+    }
+
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        if (e.Cancel || exiting) return;
+        e.Cancel = !TryPrepareSessionEnd(SessionSaveBudget);
+        if (!e.Cancel)
+        {
+            exiting = true;
+            foreach (var widget in widgets) widget.CloseForExit();
+        }
     }
     protected override void OnExit(ExitEventArgs e)
     {

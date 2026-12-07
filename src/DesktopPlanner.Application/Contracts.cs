@@ -4,7 +4,7 @@ namespace DesktopPlanner.Application;
 public interface IPlannerStore
 {
     Task InitializeAsync();
-    Task ResetDataAsync();
+    Task<NotePage> ResetDataAsync();
     Task ApplyLayoutPresetAsync(IReadOnlyList<WidgetLayout> layouts, string version, bool force = false);
     Task<List<UnscheduledEvent>> GetInboxAsync();
     Task AddInboxAsync(UnscheduledEvent item);
@@ -22,8 +22,8 @@ public interface IPlannerStore
     Task SaveTaskAsync(TaskItem task);
     Task DeleteTaskAsync(Guid id);
     Task SaveTaskOrderAsync(IReadOnlyList<Guid> ids);
-    Task<string> GetNoteAsync();
-    Task SaveNoteAsync(string text);
+    Task<NotePagesState> GetNotePagesAsync();
+    Task SaveNotePagesAsync(NotePagesState state);
     Task<List<WidgetLayout>> GetLayoutsAsync();
     Task SaveLayoutAsync(WidgetLayout layout);
     Task<bool> DeleteTrackerAsync(string trackerId);
@@ -31,4 +31,5 @@ public interface IPlannerStore
     Task SaveHabitDayMarkAsync(HabitDayMark mark);
     Task DeleteHabitDayMarkAsync(string trackerId, DateTime date);
 }
+public sealed record NotePagesState(IReadOnlyList<NotePage> Pages, Guid ActivePageId);
 public sealed record EventEdit(string Title, string Description, string Location, DateTime Start, DateTime End, bool IsAllDay);

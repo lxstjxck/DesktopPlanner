@@ -11,7 +11,10 @@ if (!$Version) {
     [xml]$props = Get-Content -LiteralPath $propsPath -Raw
     $Version = [string]($props.Project.PropertyGroup.DesktopPlannerVersion | Select-Object -First 1).InnerText
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid DesktopPlanner version '$Version'. Expected major.minor.patch." }
+if ($Version -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' -or
+    @($Version.Split('.') | Where-Object { [double]$_ -gt 65535 }).Count -ne 0) {
+    throw "Invalid DesktopPlanner version '$Version'. Expected major.minor.patch with components between 0 and 65535."
+}
 $publish = Join-Path $root 'artifacts/publish/win-x64'
 if (!$CompilerPath) {
     $portable = Join-Path $root '.data/tools/inno-6.7.3/ISCC.exe'
@@ -33,6 +36,11 @@ if (!$SkipPublish) {
 }
 $executable = Join-Path $publish 'DesktopPlanner.App.exe'
 if (!(Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Single-file executable not found: $executable" }
+$info = [Diagnostics.FileVersionInfo]::GetVersionInfo($executable)
+$binaryVersion = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
+if ($binaryVersion -ne $Version -or $info.FilePrivatePart -ne 0) {
+    throw "Executable version $($info.FileVersion) does not match package version $Version."
+}
 $extraFiles = @(Get-ChildItem -LiteralPath $publish -Force | Where-Object Name -ne 'DesktopPlanner.App.exe')
 if ($extraFiles.Count -ne 0) { throw "Single-file publish contains extra files: $($extraFiles.Name -join ', ')" }
 & $CompilerPath /Q "/DAppVersion=$Version" "/DPublishDir=$publish" (Join-Path $root 'installer/DesktopPlanner.iss')

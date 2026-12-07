@@ -27,7 +27,19 @@ public partial class WeekView : UserControl
         InitializeComponent();
         DataContextChanged += (_, _) => AttachModel();
         Loaded += RestoreViewport;
-        Unloaded += (_, _) => { clockTimer.Stop(); viewportTimer.Stop(); if (model is not null) { _ = model.SaveViewportAsync(); model.PropertyChanged -= ModelChanged; } model = null; BeginAnimation(SmoothOffsetProperty, null); };
+        Unloaded += (_, _) =>
+        {
+            clockTimer.Stop();
+            viewportTimer.Stop();
+            if (model is not null)
+            {
+                if (IsEnabled) _ = model.SaveViewportAsync();
+                model.PropertyChanged -= ModelChanged;
+            }
+            model = null;
+            BeginAnimation(SmoothOffsetProperty, null);
+        };
+        IsEnabledChanged += (_, _) => { if (!IsEnabled) viewportTimer.Stop(); };
         clockTimer.Tick += (_, _) => DrawCurrentTime();
         viewportTimer.Tick += async (_, _) => { viewportTimer.Stop(); if (model is not null) await model.SaveViewportAsync(); };
     }
@@ -46,7 +58,7 @@ public partial class WeekView : UserControl
     }
     private void Scrolled(object sender, ScrollChangedEventArgs e)
     {
-        if (!restoringViewport && model is not null && e.VerticalChange != 0) RememberViewport();
+        if (IsEnabled && !restoringViewport && model is not null && e.VerticalChange != 0) RememberViewport();
         Days.RenderTransform = new TranslateTransform(-Scroller.HorizontalOffset, 0);
         if (dropPreview is null && (pointerLine is null || !Board.Children.Contains(pointerLine)))
         {
