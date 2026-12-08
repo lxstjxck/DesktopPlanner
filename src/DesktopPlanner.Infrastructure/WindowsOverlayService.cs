@@ -81,7 +81,7 @@ public sealed partial class WindowsOverlayService : IDisposable
         return paths.Count == 0 ? null : "monitor:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", paths))));
     }
     private static nint GetStyle(nint h) => IntPtr.Size == 8 ? GetWindowLongPtr(h, -20) : GetWindowLong(h, -20);
-    public void Dispose() { RestoreDesktopRegion(); if (hotkeyWindow != 0) UnregisterHotKey(hotkeyWindow, 1); hotkeyWindow = 0; }
+    public void Dispose() { if (hotkeyWindow != 0) UnregisterHotKey(hotkeyWindow, 1); hotkeyWindow = 0; }
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct MonitorInfo
     { public int Size; public Rect Monitor, Work; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; }

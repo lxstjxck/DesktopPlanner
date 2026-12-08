@@ -256,7 +256,7 @@ public partial class App : System.Windows.Application
                 await planner.Notes.SaveAsync();
                 if ((await store.GetTasksAsync()).Count != 0 || (await store.GetNotePagesAsync()).Pages.Single().Text != "" || await store.UndoCalendarAsync())
                     throw new InvalidOperationException("Reset data was restored by a pending save or undo");
-                SmokeDiagnostics.VerifyUpdateDialog(directory);
+                if (!e.Args.Contains("--skip-update-dialog")) SmokeDiagnostics.VerifyUpdateDialog(directory);
                 // Exercise a veto with pending edits, then the successful session-end path.
                 planner.Notes.Text = SmokeDiagnostics.RestartNotes[0];
                 planner.Notes.AddPageCommand.Execute(null);
@@ -429,8 +429,7 @@ public partial class App : System.Windows.Application
         if (exiting || exitPending || services is null || DisplayChangePending || widgets.Any(widget => widget.IsMoving)) return;
         try
         {
-            foreach (var widget in widgets) widget.RefreshDesktopVisibility();
-            QueueDesktopRefresh();
+            RefreshDesktopWidgets();
         }
         catch (Exception ex) { Log.Warning(ex, "Desktop host recovery will retry"); }
     }
@@ -444,10 +443,15 @@ public partial class App : System.Windows.Application
             if (exiting || exitPending || DisplayChangePending || widgets.Any(widget => widget.IsMoving)) return;
             try
             {
-                foreach (var widget in widgets) widget.RefreshDesktopVisibility();
+                RefreshDesktopWidgets();
             }
             catch (Exception ex) { ShowSaveError(ex); }
         }, DispatcherPriority.Normal);
+    }
+    private void RefreshDesktopWidgets()
+    {
+        var parent = widgets.Any(widget => widget.Layout.IsVisible) ? overlay.GetDesktopParent() : 0;
+        foreach (var widget in widgets) widget.RefreshDesktopVisibility(parent);
     }
     private void ToggleInteraction()
     {

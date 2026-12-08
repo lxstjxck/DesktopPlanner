@@ -83,8 +83,36 @@ public partial class App
             RecoverWidgetBounds(activeMonitors);
             await SaveDisplayProfilesAsync();
         }
+        VerifyDesktopHostRecovery();
         Log.Information("Display layout probe passed: temporary native placement, locks, SQLite, restore, repeated events and manual resize; device identity available for {Identified}/{Total} screens",
             activeMonitors.Count(monitor => monitor.DeviceIdentity is not null), activeMonitors.Count);
+    }
+
+    private void VerifyDesktopHostRecovery()
+    {
+        var widget = widgets.First(item => item.Layout.IsVisible);
+        var bounds = WidgetBounds.From(widget.Layout);
+        var wasLocked = widget.Layout.IsPositionLocked;
+        var lostHandle = widget.Handle;
+        try
+        {
+            widget.SetPositionLocked(true);
+            SetInteraction(true);
+            overlay.DestroyDesktopHost(lostHandle);
+            if (overlay.IsNativeWindowAlive(lostHandle)) throw new InvalidOperationException("Did not lose the native widget host");
+            RecoverDesktopHosts();
+
+            var handle = widget.Handle;
+            if (!widget.IsVisible || !overlay.IsDesktopOwned(handle) || overlay.IsTopmost(handle)
+                || IsWindowEnabled(handle) || !widget.Layout.IsPositionLocked || WidgetBounds.From(widget.Layout) != bounds)
+                throw new InvalidOperationException("Native host recovery lost desktop ownership, bounds or locks");
+        }
+        finally
+        {
+            widget.SetPositionLocked(wasLocked);
+            SetInteraction(false);
+        }
+        Log.Information("Desktop host recovery probe passed: recreated owned HWND with geometry and locks");
     }
 
     [DllImport("user32.dll")]

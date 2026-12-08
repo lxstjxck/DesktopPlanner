@@ -11,7 +11,9 @@ public sealed class NotePagesViewModel : ObservableObject
     private readonly SemaphoreSlim saveGate = new(1, 1);
     private List<NotePage> pages = [];
     private int index;
-    private long revision, savedRevision;
+    private readonly Dictionary<Guid, string> dirtyText = [];
+    private long structureRevision, savedStructureRevision;
+    private Guid savedActivePage;
 
     public NotePagesViewModel(PlannerService service)
     {
@@ -43,6 +45,7 @@ public sealed class NotePagesViewModel : ObservableObject
         {
             if (pages.Count == 0 || Text == value) return;
             pages[index] = pages[index] with { Text = value };
+            dirtyText[ActivePageId] = value;
             OnPropertyChanged();
             MarkChanged();
         }
@@ -57,6 +60,9 @@ public sealed class NotePagesViewModel : ObservableObject
         var state = await service.GetNotePagesAsync();
         pages = state.Pages.ToList();
         index = pages.FindIndex(page => page.Id == state.ActivePageId);
+        savedActivePage = state.ActivePageId;
+        dirtyText.Clear();
+        savedStructureRevision = structureRevision;
         NotifyPageChanged(0);
     }
 
@@ -75,6 +81,7 @@ public sealed class NotePagesViewModel : ObservableObject
     {
         index++;
         pages.Insert(index, new NotePage(Guid.NewGuid(), index, ""));
+        structureRevision++;
         NotifyPageChanged(1);
         MarkChanged();
     }
@@ -83,6 +90,8 @@ public sealed class NotePagesViewModel : ObservableObject
     {
         if (!CanDelete || id != ActivePageId) return;
         pages.RemoveAt(index);
+        dirtyText.Remove(id);
+        structureRevision++;
         var direction = index < pages.Count ? 1 : -1;
         index = Math.Min(index, pages.Count - 1);
         NotifyPageChanged(direction);
@@ -94,11 +103,24 @@ public sealed class NotePagesViewModel : ObservableObject
         await saveGate.WaitAsync();
         try
         {
-            if (savedRevision == revision) return;
-            var currentRevision = revision;
-            var snapshot = pages.Select((page, position) => page with { Position = position }).ToArray();
-            await service.SaveNotePagesAsync(new NotePagesState(snapshot, ActivePageId));
-            savedRevision = currentRevision;
+            if (pages.Count == 0) return;
+            var active = ActivePageId;
+            var structure = structureRevision;
+            if (structure == savedStructureRevision && dirtyText.Count == 0 && active == savedActivePage) return;
+
+            var text = new Dictionary<Guid, string>(dirtyText);
+            if (structure != savedStructureRevision)
+            {
+                var snapshot = pages.Select((page, position) => page with { Position = position }).ToArray();
+                await service.SaveNotePagesAsync(new NotePagesState(snapshot, active));
+                savedStructureRevision = structure;
+            }
+            else
+                await service.SaveNoteChangesAsync(text, active == savedActivePage ? null : active);
+
+            savedActivePage = active;
+            foreach (var (id, saved) in text)
+                if (dirtyText.TryGetValue(id, out var current) && current == saved) dirtyText.Remove(id);
         }
         finally { saveGate.Release(); }
     }
@@ -111,7 +133,9 @@ public sealed class NotePagesViewModel : ObservableObject
             var page = await service.ResetDataAsync();
             pages = [page];
             index = 0;
-            savedRevision = ++revision;
+            dirtyText.Clear();
+            savedActivePage = page.Id;
+            savedStructureRevision = structureRevision;
             NotifyPageChanged(0);
         }
         finally { saveGate.Release(); }
@@ -130,7 +154,6 @@ public sealed class NotePagesViewModel : ObservableObject
 
     private void MarkChanged()
     {
-        revision++;
         Changed?.Invoke();
     }
 }

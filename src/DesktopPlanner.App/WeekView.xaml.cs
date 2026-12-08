@@ -8,6 +8,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using DesktopPlanner.Application;
+using DesktopPlanner.Domain;
 namespace DesktopPlanner.App;
 
 // Only WPF geometry, pointer gestures and rendering live here; mutations go through CalendarViewModel.
@@ -22,6 +23,14 @@ public partial class WeekView : UserControl
     private Line? pointerLine;
     private double dayWidth = WeekGeometry.MinimumDayWidth;
     private static readonly Brush GridBrush = new SolidColorBrush(Color.FromArgb(40, 239, 247, 255));
+    private readonly Canvas gridLines = new();
+    private readonly Rectangle todayShade = new()
+    {
+        Fill = new SolidColorBrush(Color.FromArgb(16, 102, 171, 255)), IsHitTestVisible = false
+    };
+    private DispatcherOperation? pendingRender;
+    private (CalendarViewModel Model, DateTime Week, IReadOnlyList<CalendarEvent> Events,
+        DateTime Today, double Width, double Hour, bool Detailed, Guid? Selection)? rendered;
     public WeekView()
     {
         InitializeComponent();
@@ -29,6 +38,9 @@ public partial class WeekView : UserControl
         Loaded += RestoreViewport;
         Unloaded += (_, _) =>
         {
+            pendingRender?.Abort();
+            pendingRender = null;
+            rendered = null;
             clockTimer.Stop();
             viewportTimer.Stop();
             if (model is not null)
@@ -48,12 +60,12 @@ public partial class WeekView : UserControl
         if (model is not null) model.PropertyChanged -= ModelChanged;
         model = DataContext as CalendarViewModel;
         if (model is not null) model.PropertyChanged += ModelChanged;
-        Render();
+        InvalidateCalendar();
     }
     private void ModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(CalendarViewModel.WeekStart)) selectedEvent = null;
-        if (e.PropertyName is nameof(CalendarViewModel.Events) or nameof(CalendarViewModel.WeekStart)) Render();
+        if (e.PropertyName is nameof(CalendarViewModel.Events) or nameof(CalendarViewModel.WeekStart)) InvalidateCalendar();
         if (e.PropertyName == nameof(CalendarViewModel.NavigationTarget)) QueueTaskNavigation();
     }
     private void Scrolled(object sender, ScrollChangedEventArgs e)
@@ -66,7 +78,7 @@ public partial class WeekView : UserControl
             var to = TimeSpan.FromHours(Math.Min(24, (Scroller.VerticalOffset + Scroller.ViewportHeight) / hourHeight));
             RangeLabel.Text = $"{from.Hours:00}:{from.Minutes:00} — {(int)to.TotalHours:00}:{to.Minutes:00} · шаг 30 мин";
         }
-        if (e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) Render();
+        if (e.ViewportWidthChange != 0 || (!detailed && e.ViewportHeightChange != 0)) InvalidateCalendar();
     }
     public static readonly DependencyProperty SmoothOffsetProperty = DependencyProperty.Register(
         "SmoothOffset", typeof(double), typeof(WeekView), new PropertyMetadata(0d, (d, e) => ((WeekView)d).Scroller.ScrollToVerticalOffset((double)e.NewValue)));
@@ -106,39 +118,80 @@ public partial class WeekView : UserControl
         BeginAnimation(SmoothOffsetProperty, null); Render(); Scroller.ScrollToVerticalOffset(detailed ? 8 * hourHeight : 0);
         if (model is not null) { model.SetViewport(detailed ? 8 : 0, detailed); viewportTimer.Start(); }
     }
-    private void ViewportChanged(object sender, SizeChangedEventArgs e) => Render();
-    private void Render()
+    private void ViewportChanged(object sender, SizeChangedEventArgs e) => InvalidateCalendar();
+    private void InvalidateCalendar()
+    {
+        if (!IsLoaded || pendingRender is not null) return;
+        pendingRender = Dispatcher.BeginInvoke(() =>
+        {
+            pendingRender = null;
+            Render();
+        }, DispatcherPriority.Render);
+    }
+
+    private void Render(bool force = false)
     {
         if (model is null || Board is null) return;
+        var width = Math.Max(WeekGeometry.TimeGutter + 7 * 56, Scroller.ViewportWidth);
+        var height = detailed ? 48 : Math.Max(14, (Scroller.ViewportHeight - 1) / 24);
+        var previous = rendered;
+        var today = DateTime.Today;
+        var state = (model, model.WeekStart, model.Events, today, width, height, detailed, selectedEvent);
+        if (!force && previous == state) return;
+        if (!double.IsFinite(width)) return;
+        rendered = state;
         if (model.Events.Count == 0)
         {
             selectedEvent = null; appliedNavigation = null;
             if (EditorOverlay.Visibility == Visibility.Visible) CloseEditor();
         }
-        var width = Math.Max(WeekGeometry.TimeGutter + 7 * 56, Scroller.ViewportWidth);
-        if (!double.IsFinite(width)) return;
-        hourHeight = detailed ? 48 : Math.Max(14, (Scroller.ViewportHeight - 1) / 24);
+        hourHeight = height;
         Board.Height = DayHeight;
         Surface.Width = width; Board.Width = width; Days.Width = width;
         dayWidth = (width - WeekGeometry.TimeGutter) / 7;
-        Board.Children.Clear(); Days.Children.Clear(); dropPreview = null; pointerLine = null;
+        if (Board.Children.Count == 0)
+        {
+            Board.Children.Add(todayShade);
+            Board.Children.Add(gridLines);
+        }
+        if (Board.Children.Count > 2) Board.Children.RemoveRange(2, Board.Children.Count - 2);
+        dropPreview = null; pointerLine = null;
+        var geometryChanged = previous is null || previous.Value.Width != width ||
+            previous.Value.Hour != height || previous.Value.Detailed != detailed;
+        if (geometryChanged) RenderGrid(width);
+        if (geometryChanged || previous?.Week != model.WeekStart || previous?.Today != today)
+            RenderDays(model.WeekStart, today);
+        foreach (var segment in WeekGeometry.Arrange(model.Events, model.WeekStart)) AddEvent(segment);
+        DrawCurrentTime();
+    }
+
+    private void RenderDays(DateTime week, DateTime today)
+    {
+        Days.Children.Clear();
+        todayShade.Visibility = Visibility.Collapsed;
         for (var day = 0; day < 7; day++)
         {
-            var date = model.WeekStart.AddDays(day);
+            var date = week.AddDays(day);
             var text = new TextBlock { Text = date.ToString("ddd", System.Globalization.CultureInfo.GetCultureInfo("ru-RU")) + "\n" + date.Day, TextAlignment = TextAlignment.Center, Width = dayWidth, FontSize = 12,
-                Foreground = date == DateTime.Today ? Brushes.White : Brushes.White, Margin = new Thickness(0, 3, 0, 0) };
-            if (date == DateTime.Today)
+                Foreground = Brushes.White, Margin = new Thickness(0, 3, 0, 0) };
+            if (date == today)
             {
                 var pill = new Border { Width = 32, Height = 38, CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Color.FromArgb(115, 119, 171, 236)) };
                 Canvas.SetLeft(pill, WeekGeometry.TimeGutter + day * dayWidth + (dayWidth - 32) / 2); Days.Children.Add(pill);
             }
             Canvas.SetLeft(text, WeekGeometry.TimeGutter + day * dayWidth); Days.Children.Add(text);
-            if (date == DateTime.Today)
+            if (date == today)
             {
-                var today = new Rectangle { Width = dayWidth, Height = DayHeight, Fill = new SolidColorBrush(Color.FromArgb(16, 102, 171, 255)), IsHitTestVisible = false };
-                Canvas.SetLeft(today, WeekGeometry.TimeGutter + day * dayWidth); Board.Children.Add(today);
+                todayShade.Width = dayWidth; todayShade.Height = DayHeight;
+                todayShade.Visibility = Visibility.Visible;
+                Canvas.SetLeft(todayShade, WeekGeometry.TimeGutter + day * dayWidth);
             }
         }
+    }
+
+    private void RenderGrid(double width)
+    {
+        gridLines.Children.Clear();
         for (var i = 0; i <= 7; i++) Line(WeekGeometry.TimeGutter + i * dayWidth, 0, WeekGeometry.TimeGutter + i * dayWidth, DayHeight);
         for (var halfHour = 0; halfHour <= 48; halfHour++)
         {
@@ -147,14 +200,12 @@ public partial class WeekView : UserControl
             if (halfHour % 2 == 0 && halfHour < 48)
             {
                 var label = new TextBlock { Text = $"{halfHour / 2:00}:00", FontSize = detailed ? 12 : 9, Opacity = .85 };
-                Canvas.SetLeft(label, 1); Canvas.SetTop(label, Math.Min(DayHeight - 14, y + 2)); Board.Children.Add(label);
+                Canvas.SetLeft(label, 1); Canvas.SetTop(label, Math.Min(DayHeight - 14, y + 2)); gridLines.Children.Add(label);
             }
         }
-        foreach (var segment in WeekGeometry.Arrange(model.Events, model.WeekStart)) AddEvent(segment);
-        DrawCurrentTime();
     }
     private void Line(double x1, double y1, double x2, double y2, double opacity = 1)
-        => Board.Children.Add(new Line { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = GridBrush, StrokeThickness = 1, Opacity = opacity, IsHitTestVisible = false });
+        => gridLines.Children.Add(new Line { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = GridBrush, StrokeThickness = 1, Opacity = opacity, IsHitTestVisible = false });
     private void AddEvent(EventSegment segment)
     {
         var item = segment.Event;
@@ -230,7 +281,7 @@ public partial class WeekView : UserControl
                 if (end < item.Start.AddMinutes(30)) end = item.Start.AddMinutes(30);
                 block.Height = Math.Max(9, segmentHeight - 1);
                 if (IsEnabled && !e.Canceled && model is not null && end != item.End) await model.ResizeAsync(item.Id, end);
-                else Render();
+                else Render(force: true);
             };
         }
         Board.Children.Add(block);

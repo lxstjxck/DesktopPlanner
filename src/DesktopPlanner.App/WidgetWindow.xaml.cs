@@ -106,29 +106,30 @@ public partial class WidgetWindow : UserControl
         RefreshDesktopVisibility();
         ScheduleSave();
     }
-    public void RefreshDesktopVisibility()
+    public void RefreshDesktopVisibility() => RefreshDesktopVisibility(null);
+
+    internal void RefreshDesktopVisibility(nint? desktopParent)
     {
         if (refreshingDesktop || closing) return;
         refreshingDesktop = true;
         try
         {
+            var parent = desktopParent ?? (Layout.IsVisible ? overlay.GetDesktopParent() : 0);
             if (contentSource is not null && (!overlay.IsNativeWindowAlive(Handle) || !overlay.IsDesktopOwned(Handle)))
                 ReleaseHost();
-            if (!Layout.IsVisible || !overlay.CanHostDesktopWidget())
+            if (!Layout.IsVisible || parent == 0)
             {
                 Hide();
                 return;
             }
-            if (contentSource is null) CreateHost();
+            if (contentSource is null) CreateHost(parent);
             else if (desktopPositionPending) PositionDesktopHost();
             Show();
         }
         finally { refreshingDesktop = false; }
     }
-    private void CreateHost()
+    private void CreateHost(nint parent)
     {
-        var parent = overlay.GetDesktopParent();
-        if (parent == 0) return;
         var bounds = WidgetBounds.From(Layout);
         var physicalWidth = bounds.PixelWidth(monitorDpi);
         var physicalHeight = bounds.PixelHeight(monitorDpi);
@@ -171,13 +172,14 @@ public partial class WidgetWindow : UserControl
         desktopVisible = false;
         desktopPositionPending = false;
         desktopPositionWarningLogged = false;
-        if (contentSource is not null)
-        {
-            contentSource.RootVisual = null;
-            contentSource.Dispose();
-            contentSource = null;
-        }
+        var source = contentSource;
+        contentSource = null;
         hostWindow = 0;
+        if (source is { IsDisposed: false })
+        {
+            source.RootVisual = null;
+            source.Dispose();
+        }
     }
     public void Show()
     {
@@ -219,9 +221,10 @@ public partial class WidgetWindow : UserControl
     public void SetInteractionLock(bool locked)
     {
         interactionLocked = locked;
-        if (Handle == 0) return;
+        var handle = Handle;
+        if (handle == 0 || !overlay.IsNativeWindowAlive(handle)) return;
         if (locked) Keyboard.ClearFocus();
-        overlay.SetInteractionLock(Handle, locked);
+        overlay.SetInteractionLock(handle, locked);
     }
     public void SetPositionLocked(bool locked)
     {

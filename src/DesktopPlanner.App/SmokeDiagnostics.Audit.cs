@@ -38,7 +38,7 @@ internal static partial class SmokeDiagnostics
         var read = proxy.Pause(nameof(IPlannerStore.GetHabitDayMarksAsync));
         var order = proxy.Pause(nameof(IPlannerStore.SaveTaskOrderAsync));
         var rename = proxy.Pause(nameof(IPlannerStore.SaveTaskAsync));
-        var note = proxy.Pause(nameof(IPlannerStore.SaveNotePagesAsync));
+        var note = proxy.Pause(nameof(IPlannerStore.SaveNoteChangesAsync));
         var toToday = extra.TodayCommand.ExecuteAsync(null);
         var mark = extra.ToggleDayCommand.ExecuteAsync(today);
         var firstOrder = model.ReorderAsync(tasks[0].Id, tasks[2].Id);

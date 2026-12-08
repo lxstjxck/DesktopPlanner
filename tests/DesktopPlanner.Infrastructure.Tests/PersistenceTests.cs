@@ -139,6 +139,24 @@ public sealed class PersistenceTests : IDisposable
         Assert.Equal(first.Id, state.ActivePageId);
         await Assert.ThrowsAsync<ArgumentException>(() => store.SaveNotePagesAsync(new NotePagesState([], Guid.Empty)));
     }
+    [Fact]
+    public async Task NotePatchPreservesOrderAndRollsBackOnMissingPage()
+    {
+        using var store = NewStore();
+        await store.InitializeAsync();
+        var first = Assert.Single((await store.GetNotePagesAsync()).Pages);
+        var second = new NotePage(Guid.NewGuid(), 1, "Second");
+        await store.SaveNotePagesAsync(new NotePagesState([first, second], first.Id));
+
+        await store.SaveNoteChangesAsync(new Dictionary<Guid, string> { [first.Id] = "Edited" }, second.Id);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            store.SaveNoteChangesAsync(new Dictionary<Guid, string> { [first.Id] = "Torn write", [Guid.NewGuid()] = "" }, first.Id));
+
+        var notes = await store.GetNotePagesAsync();
+        Assert.Equal(new[] { first with { Text = "Edited" }, second }, notes.Pages);
+        Assert.Equal(second.Id, notes.ActivePageId);
+    }
+
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

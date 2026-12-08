@@ -40,6 +40,32 @@ public sealed partial class SqlitePlannerStore
         });
     }
 
+    public Task SaveNoteChangesAsync(IReadOnlyDictionary<Guid, string> text, Guid? activePageId)
+    {
+        var edits = text.ToArray();
+        return Run(async db =>
+        {
+            await using var transaction = activePageId.HasValue && edits.Length != 0
+                ? await db.Database.BeginTransactionAsync() : null;
+            foreach (var (id, value) in edits)
+                db.Attach(new NotePage(id, 0, value)).Property(page => page.Text).IsModified = true;
+            if (activePageId is Guid active)
+            {
+                var updated = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "AppSetting" ("Key", "Value")
+                    SELECT {ActiveNotePageKey}, {active.ToString()}
+                    WHERE EXISTS (SELECT 1 FROM "NotePages" WHERE "Id" = {active})
+                    ON CONFLICT ("Key") DO UPDATE SET "Value" = excluded."Value"
+                    """);
+                if (updated != 1)
+                    throw new ArgumentException("The selected note page does not exist.", nameof(activePageId));
+            }
+            if (edits.Length != 0) await db.SaveChangesAsync();
+            if (transaction is not null) await transaction.CommitAsync();
+            return true;
+        });
+    }
+
     private static async Task SetActiveNotePageAsync(PlannerDbContext db, Guid id)
     {
         var setting = await db.Set<AppSetting>().FindAsync(ActiveNotePageKey);

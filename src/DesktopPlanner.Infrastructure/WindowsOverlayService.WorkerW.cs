@@ -81,7 +81,6 @@ public sealed partial class WindowsOverlayService
         var window = CreateWindowEx(0x80, DesktopHostClass, null, 0x46000000,
             0, 0, width, height, parent, 0, GetModuleHandle(null), 0);
         if (window == 0) throw new Win32Exception();
-        desktopWindows.Add(window);
         return window;
     }
     private static void RegisterDesktopHostClass()
@@ -117,8 +116,6 @@ public sealed partial class WindowsOverlayService
     }
     public void DestroyDesktopHost(nint window)
     {
-        desktopWindows.Remove(window);
-        roundedSizes.Remove(window);
         if (window != 0 && IsWindow(window)) DestroyWindow(window);
     }
     public void SetDesktopWidgetVisible(nint window, bool visible)
@@ -207,7 +204,6 @@ public sealed partial class WindowsOverlayService
             if (SetParent(window, DesktopParent) == 0 && Marshal.GetLastPInvokeError() != 0) throw new Win32Exception();
             Place(window, rect.Left, rect.Top);
             RaiseDesktopWidget(window);
-            desktopWindows.Add(window);
             return IsDesktopChild(window);
         }
         catch (Win32Exception)
@@ -248,6 +244,7 @@ public sealed partial class WindowsOverlayService
         parent = foundParent; icons = foundIcons;
         return parent != 0;
     }
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     private static long ReadLong(nint h, int index) => (IntPtr.Size == 8 ? GetWindowLongPtr(h, index).ToInt64() : GetWindowLong(h, index)) & 0xFFFFFFFFL;
     private static void WriteLong(nint h, int index, long value)
     {

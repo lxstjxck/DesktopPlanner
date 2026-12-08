@@ -24,6 +24,7 @@ public interface IPlannerStore
     Task SaveTaskOrderAsync(IReadOnlyList<Guid> ids);
     Task<NotePagesState> GetNotePagesAsync();
     Task SaveNotePagesAsync(NotePagesState state);
+    Task SaveNoteChangesAsync(IReadOnlyDictionary<Guid, string> text, Guid? activePageId);
     Task<List<WidgetLayout>> GetLayoutsAsync();
     Task SaveLayoutAsync(WidgetLayout layout);
     Task<bool> DeleteTrackerAsync(string trackerId);

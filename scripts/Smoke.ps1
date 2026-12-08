@@ -1,4 +1,4 @@
-param([switch]$Fullscreen, [switch]$DesktopInput)
+param([switch]$Fullscreen, [switch]$DesktopInput, [switch]$SkipUpdateDialog)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
@@ -11,6 +11,7 @@ try {
     $executable = Join-Path $smokeBuild 'DesktopPlanner.App.exe'
     $arguments = if ($Fullscreen) { @('--smoke-test', '--fullscreen-smoke') } else { @('--smoke-test') }
     if ($DesktopInput) { $arguments += '--desktop-input-smoke' }
+    if ($SkipUpdateDialog) { $arguments += '--skip-update-dialog' }
     $process = Start-Process -FilePath $executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
     if (-not $process.WaitForExit(30000)) { throw "Smoke test timed out; inspect process $($process.Id) and logs in $env:DESKTOPPLANNER_DATA_DIR" }
     if ($process.ExitCode -ne 0) { throw "Smoke test exit code: $($process.ExitCode)" }
@@ -26,8 +27,9 @@ try {
     if ($logText -notmatch 'Data reset cancelled' -or $logText -notmatch 'All widget data and undo history cleared') { throw 'Missing reset diagnostics' }
     if ($logText -notmatch 'Note page probe passed' -or $logText -notmatch 'Note pages and selection survived process restart') { throw 'Missing note page diagnostics' }
     if ($logText -notmatch 'Session-ending probe passed') { throw 'Missing session-ending diagnostics' }
-    if ($logText -notmatch 'Dialog contrast probe passed') { throw 'Missing dialog contrast diagnostics' }
+    if (!$SkipUpdateDialog -and $logText -notmatch 'Dialog contrast probe passed') { throw 'Missing dialog contrast diagnostics' }
     if ($Fullscreen -and $logText -notmatch 'Display layout probe passed') { throw 'Missing display layout diagnostics' }
+    if ($Fullscreen -and $logText -notmatch 'Desktop host recovery probe passed') { throw 'Missing desktop host recovery diagnostics' }
     Write-Output "Smoke passed. Database, logs and window images: $env:DESKTOPPLANNER_DATA_DIR"
 }
 finally {

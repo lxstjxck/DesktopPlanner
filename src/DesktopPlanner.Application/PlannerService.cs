@@ -28,6 +28,8 @@ public sealed class PlannerService(IPlannerStore store)
     public Task ReorderAsync(IReadOnlyList<Guid> ids) => store.SaveTaskOrderAsync(ids);
     public Task<NotePagesState> GetNotePagesAsync() => store.GetNotePagesAsync();
     public Task SaveNotePagesAsync(NotePagesState state) => store.SaveNotePagesAsync(state);
+    public Task SaveNoteChangesAsync(IReadOnlyDictionary<Guid, string> text, Guid? activePageId) =>
+        store.SaveNoteChangesAsync(text, activePageId);
 }
 public static class SchedulingService
 {
