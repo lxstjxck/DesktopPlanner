@@ -14,7 +14,7 @@ internal class GlassDialogWindow : Window
     private bool dismissing;
     private readonly WindowChrome chrome = new()
     {
-        CaptionHeight = 48, CornerRadius = new CornerRadius(15), GlassFrameThickness = new Thickness(0),
+        CaptionHeight = 48, CornerRadius = new CornerRadius(0), GlassFrameThickness = new Thickness(0),
         ResizeBorderThickness = new Thickness(0), UseAeroCaptionButtons = false
     };
     protected virtual bool AnimateCaptionClose => true;
@@ -30,6 +30,10 @@ internal class GlassDialogWindow : Window
     protected GlassDialogWindow()
     {
         SetResourceReference(StyleProperty, "GlassDialogWindow");
+        // The WPF frame supplies the HWND's per-pixel outline, including during scale and fade.
+        // WindowChrome still provides caption hit testing without a DWM frame.
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
         WindowChrome.SetWindowChrome(this, chrome);
         SourceInitialized += PositionOnActiveScreen;
         ContentRendered += (_, _) =>

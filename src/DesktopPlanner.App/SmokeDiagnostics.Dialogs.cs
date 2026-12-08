@@ -233,7 +233,11 @@ internal static partial class SmokeDiagnostics
     {
         var header = (FrameworkElement)dialog.Template.FindName("DialogHeadingRegion", dialog);
         var close = (Button)dialog.Template.FindName("DialogClose", dialog);
+        var frame = (Border)dialog.Template.FindName("DialogFrame", dialog);
         var handle = new WindowInteropHelper(dialog).Handle;
+        if (PresentationSource.FromVisual(dialog) is not HwndSource { CompositionTarget.UsesPerPixelOpacity: true } ||
+            frame.CornerRadius != new CornerRadius(15) || frame.BorderThickness != new Thickness(1))
+            throw new InvalidOperationException("The HWND and glass frame no longer share the animated, rounded silhouette.");
         if (dialog.Content is Border { Background: not null } ||
             Math.Abs(System.Windows.Shell.WindowChrome.GetWindowChrome(dialog).CaptionHeight - header.ActualHeight) > .5 ||
             HitTest(handle, header.PointToScreen(new Point(18, header.ActualHeight / 2))) != 2 ||

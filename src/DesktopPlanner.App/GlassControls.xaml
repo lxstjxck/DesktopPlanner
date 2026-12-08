@@ -54,13 +54,12 @@
  <Style x:Key="GlassDialogWindow" TargetType="local:GlassDialogWindow">
   <Setter Property="FontFamily" Value="Segoe UI"/>
   <Setter Property="FontSize" Value="14"/>
-  <Setter Property="Background" Value="{StaticResource GlassMenuSurface}"/>
+  <Setter Property="Background" Value="Transparent"/>
   <Setter Property="Foreground" Value="{StaticResource DialogForeground}"/>
-  <Setter Property="WindowStyle" Value="None"/>
   <Setter Property="Template">
    <Setter.Value>
     <ControlTemplate TargetType="local:GlassDialogWindow">
-     <Border x:Name="DialogFrame" Background="{TemplateBinding Background}" BorderBrush="{StaticResource GlassEdge}"
+     <Border x:Name="DialogFrame" Background="{StaticResource GlassMenuSurface}" BorderBrush="{StaticResource GlassEdge}"
       BorderThickness="1" CornerRadius="15">
       <DockPanel>
        <Border x:Name="DialogHeadingRegion" DockPanel.Dock="Top" Padding="20,14,12,4">
