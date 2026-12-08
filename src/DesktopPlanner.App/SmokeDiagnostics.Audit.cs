@@ -233,7 +233,7 @@ internal static partial class SmokeDiagnostics
         var editor = (EventEditor)week.EditorHost.Content;
         try
         {
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            await Task.Delay(210);
             var form = Find<ScrollViewer>(editor) ?? throw new InvalidOperationException("Editor form missing");
             editor.EndDate.BringIntoView();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -303,6 +303,8 @@ internal static partial class SmokeDiagnostics
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (editor.Error.Text.Length == 0 || editor.Actions.TranslatePoint(new Point(), editor) != before)
                 throw new InvalidOperationException("The validation message moved the fixed actions");
+            await Task.Delay(200);
+            SaveWidgetImage(widget, Path.Combine(directory, "event-editor-error.png"));
             editor.AllDay.IsChecked = true;
             editor.TitleInput.Text = "Тестовое событие на весь день";
             editor.EndDate.SelectedDate = item.Start.Date.AddDays(1);

@@ -140,7 +140,7 @@ internal static class UpdateHandoff
         if (!parentExited)
         {
             if (committed && failure is not null)
-                MessageBox.Show(failure, "DesktopPlanner — обновление", MessageBoxButton.OK, MessageBoxImage.Warning);
+                GlassNotice.ShowPrompt("Обновление прервано", failure, NoticeTone.Warning);
             return 1;
         }
         // The installer and the update mutex have both been released before starting the installed copy.
@@ -161,8 +161,7 @@ internal static class UpdateHandoff
             failure = (failure is null ? "" : failure + "\n\n") + "Не удалось открыть DesktopPlanner автоматически. Запустите его через меню «Пуск».";
         }
         if (failure is null) return installed ? 0 : 1;
-        MessageBox.Show(failure + "\n\nПовторить проверку можно через системный трей.",
-            "DesktopPlanner — обновление", MessageBoxButton.OK, MessageBoxImage.Warning);
+        GlassNotice.ShowPrompt("Ошибка обновления", failure + "\n\nПовторить проверку можно через системный трей.", NoticeTone.Error);
         return 1;
     }
 
@@ -179,6 +178,7 @@ internal static class UpdateHandoff
                     throw new UpdateException("Эта или более новая версия уже установлена.");
             }
             string error;
+            Window? waitingNotice = null;
             try
             {
                 if (SetupIsRunning()) throw new UpdateException("Другой установщик DesktopPlanner уже работает.");
@@ -197,9 +197,8 @@ internal static class UpdateHandoff
                     () =>
                     {
                         Note(log, "Setup exceeds the two-minute warning threshold; still waiting.");
-                        _ = Task.Run(() => MessageBox.Show(
-                            "Установка идёт дольше обычного. DesktopPlanner дождётся её завершения. Не запускайте второй установщик.",
-                            "DesktopPlanner — обновление", MessageBoxButton.OK, MessageBoxImage.Information));
+                        waitingNotice = GlassNotice.ShowWaiting(
+                            "Установка идёт дольше обычного. DesktopPlanner дождётся её завершения. Не запускайте второй установщик.");
                     });
                 Note(log, $"Setup exited with code {exitCode}.");
                 if (exitCode != 0)
@@ -214,10 +213,10 @@ internal static class UpdateHandoff
                 Note(log, $"Setup failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
                 error = "Не удалось запустить установщик или проверить результат установки.";
             }
+            finally { if (waitingNotice?.IsVisible == true) waitingNotice.Close(); }
             return error;
-        }, error => MessageBox.Show(error + "\n\nПовторить установку?",
-                "DesktopPlanner — обновление", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
-                == MessageBoxResult.Yes, retry => Note(log, retry ? "Retry accepted." : "Retry declined."));
+        }, error => GlassNotice.ShowPrompt("Повторить установку?", error, NoticeTone.Warning, retry: true),
+            retry => Note(log, retry ? "Retry accepted." : "Retry declined."));
     }
 
     internal static async Task CleanupAsync(string[] args)

@@ -25,6 +25,9 @@ public partial class EventEditor : UserControl
     private void ShowError(string message)
     {
         Error.Text = message;
+        GlassMotion.Enter(Error, GlassMotion.State);
+        System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(Error)?
+            .RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         Error.UpdateLayout();
         Error.BringIntoView();
     }

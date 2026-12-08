@@ -42,6 +42,23 @@ public partial class App : System.Windows.Application
         }
         if (e.Args.Contains("--fullscreen-fixture")) { SmokeDiagnostics.RunFullscreenFixture(this); return; }
         var isolatedSmoke = e.Args.Contains("--smoke-test") && Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR") is not null;
+        if (isolatedSmoke && e.Args.Contains("--dialog-smoke"))
+        {
+            var directory = Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR")!;
+            Directory.CreateDirectory(directory);
+            try
+            {
+                SmokeDiagnostics.VerifyUpdateDialog(directory);
+                await SmokeDiagnostics.VerifyUpdateNoticesAsync(directory);
+                Shutdown();
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(Path.Combine(directory, "dialog-smoke-error.txt"), ex.ToString());
+                Shutdown(1);
+            }
+            return;
+        }
         if (!isolatedSmoke && UpdateHandoff.IsRunning()) { Shutdown(); return; }
         instance = new Mutex(true, isolatedSmoke ? $"Local\\DesktopPlanner.Smoke.{Environment.ProcessId}" : UpdateHandoff.InstanceMutex, out var created);
         if (!created || (!isolatedSmoke && UpdateHandoff.IsRunning())) { Shutdown(); return; }
@@ -175,6 +192,9 @@ public partial class App : System.Windows.Application
                 if (calendar.WeekStart != currentWeek || !calendar.Events.Any(e => e.Id == taskEventId)) throw new InvalidOperationException("Week navigation failed");
                 var weekWindow = widgets.Single(w => w.Layout.WidgetType == WidgetType.Week);
                 await SmokeDiagnostics.VerifyEventEditorAsync(weekWindow, calendar.Events.Single(item => item.Id == taskEventId), calendar, directory);
+                await SmokeDiagnostics.VerifyContextMenusAsync(widgets.Single(w => w.Layout.WidgetType == WidgetType.MonthTracker),
+                    weekWindow, widgets.Single(w => w.Layout.WidgetType == WidgetType.Todo), directory);
+                await tray!.VerifyMenuAppearanceAsync(directory);
                 await VerifySaveFailureAsync(directory);
                 await VerifyCalendarAndTrackerSaveFailureAsync(directory, taskEventId);
                 await SmokeDiagnostics.CaptureTrackerContrastAsync(
@@ -256,7 +276,11 @@ public partial class App : System.Windows.Application
                 await planner.Notes.SaveAsync();
                 if ((await store.GetTasksAsync()).Count != 0 || (await store.GetNotePagesAsync()).Pages.Single().Text != "" || await store.UndoCalendarAsync())
                     throw new InvalidOperationException("Reset data was restored by a pending save or undo");
-                if (!e.Args.Contains("--skip-update-dialog")) SmokeDiagnostics.VerifyUpdateDialog(directory);
+                if (!e.Args.Contains("--skip-update-dialog"))
+                {
+                    SmokeDiagnostics.VerifyUpdateDialog(directory);
+                    await SmokeDiagnostics.VerifyUpdateNoticesAsync(directory);
+                }
                 // Exercise a veto with pending edits, then the successful session-end path.
                 planner.Notes.Text = SmokeDiagnostics.RestartNotes[0];
                 planner.Notes.AddPageCommand.Execute(null);
@@ -287,7 +311,15 @@ public partial class App : System.Windows.Application
                 CompleteExit();
             }
         }
-        catch (Exception ex) { Log.Fatal(ex, "Startup failed"); if (!e.Args.Contains("--smoke-test")) MessageBox.Show(ex.ToString(), "DesktopPlanner: ошибка запуска"); Shutdown(1); return; }
+        catch (Exception ex)
+        {
+            Log.Fatal(ex, "Startup failed");
+            if (!e.Args.Contains("--smoke-test"))
+                GlassNotice.ShowPrompt("Не удалось запустить DesktopPlanner", ex.ToString(), NoticeTone.Error,
+                    title: "DesktopPlanner: ошибка запуска");
+            Shutdown(1);
+            return;
+        }
         if (!isolatedSmoke)
         {
             _ = Task.Run(async () =>

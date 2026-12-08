@@ -163,16 +163,16 @@ internal static partial class SmokeDiagnostics
         encoder.Save(file);
     }
 
-    private static void SaveDialogImage(Window dialog, string path)
+    private static void SaveDialogImage(Window dialog, string path) => SaveVisualImage(dialog, path);
+
+    internal static void SaveVisualImage(FrameworkElement element, string path)
     {
-        var image = new RenderTargetBitmap((int)dialog.ActualWidth, (int)dialog.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        image.Render(dialog);
-        var card = (FrameworkElement)dialog.Content;
-        var bounds = card.TransformToAncestor(dialog).TransformBounds(new Rect(card.RenderSize));
-        var width = Math.Min(image.PixelWidth, (int)Math.Ceiling(bounds.Right + card.Margin.Right));
-        var height = Math.Min(image.PixelHeight, (int)Math.Ceiling(bounds.Bottom + card.Margin.Bottom));
+        var dpi = VisualTreeHelper.GetDpi(element);
+        var image = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(element.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        image.Render(element);
         var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(new CroppedBitmap(image, new Int32Rect(0, 0, width, height))));
+        encoder.Frames.Add(BitmapFrame.Create(image));
         using var file = File.Create(path);
         encoder.Save(file);
     }
@@ -205,7 +205,7 @@ internal static partial class SmokeDiagnostics
                 var buttons = panel.Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
                 if (!confirm)
                 {
-                    VerifyDialogPalette(card, panel.Children.OfType<TextBlock>(), buttons);
+                    VerifyDialogPalette(dialog, panel.Children.OfType<TextBlock>(), buttons);
                     if (!buttons.Single(b => b.IsCancel).IsKeyboardFocused)
                         throw new InvalidOperationException("The reset dialog did not focus the safe action");
                     SaveDialogImage(dialog, Path.Combine(directory, "reset-confirmation.png"));
@@ -223,50 +223,12 @@ internal static partial class SmokeDiagnostics
         Serilog.Log.Information("Reset dialog remained visible through desktop refresh; confirmed={Confirmed}", confirm);
     }
 
-    internal static void VerifyUpdateDialog(string directory)
+    private static void VerifyDialogPalette(Window dialog, IEnumerable<TextBlock> labels, IEnumerable<Button> buttons)
     {
-        var download = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var dialog = new UpdateConfirmationWindow(new Version(1, 0, 2), new Version(1, 1, 0),
-            "Можно создавать несколько страниц заметок, переключаться между ними и проверять обновления из трея.",
-            (_, _, _) => download.Task);
-        Exception? failure = null;
-        dialog.ContentRendered += async (_, _) =>
-        {
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            try
-            {
-                var card = (Border)dialog.Content;
-                var panel = (StackPanel)card.Child;
-                var buttons = panel.Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
-                VerifyDialogPalette(card, panel.Children.OfType<TextBlock>().Append(
-                    (TextBlock)panel.Children.OfType<ScrollViewer>().Single().Content), buttons);
-                if (!buttons[0].IsKeyboardFocused) throw new InvalidOperationException("The update dialog did not focus Later");
-                SaveDialogImage(dialog, Path.Combine(directory, "update-confirmation.png"));
-
-                buttons[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                dialog.UpdateLayout();
-                var surface = (Border)buttons[1].Template.FindName("Surface", buttons[1]);
-                if (buttons[1].IsEnabled || buttons[0].IsCancel) throw new InvalidOperationException("Invalid update download controls");
-                RequireContrast((SolidColorBrush)buttons[1].Foreground, ((SolidColorBrush)surface.Background).Color);
-                SaveDialogImage(dialog, Path.Combine(directory, "update-downloading.png"));
-            }
-            catch (Exception ex) { failure = ex; }
-            finally
-            {
-                download.TrySetResult();
-                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                dialog.Close();
-            }
-        };
-        dialog.ShowDialog();
-        if (failure is not null) throw failure;
-        Serilog.Log.Information("Dialog contrast probe passed: reset, update, focus and download controls");
-    }
-
-    private static void VerifyDialogPalette(Border card, IEnumerable<TextBlock> labels, IEnumerable<Button> buttons)
-    {
-        foreach (var label in labels)
-            foreach (var stop in ((GradientBrush)card.Background).GradientStops)
+        var frame = (Border)dialog.Template.FindName("DialogFrame", dialog);
+        var title = (TextBlock)dialog.Template.FindName("DialogTitle", dialog);
+        foreach (var label in labels.Append(title))
+            foreach (var stop in ((GradientBrush)frame.Background).GradientStops)
                 RequireContrast((SolidColorBrush)label.Foreground, stop.Color);
         foreach (var button in buttons)
         {

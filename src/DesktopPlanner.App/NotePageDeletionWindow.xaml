@@ -1,36 +1,19 @@
-<Window x:Class="DesktopPlanner.App.NotePageDeletionWindow" x:ClassModifier="internal"
+<local:GlassDialogWindow x:Class="DesktopPlanner.App.NotePageDeletionWindow" x:ClassModifier="internal"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Style="{StaticResource {x:Type Window}}" Title="Удалить страницу?" Width="430" SizeToContent="Height" ResizeMode="NoResize"
+ xmlns:local="clr-namespace:DesktopPlanner.App"
+ Title="Удалить страницу?" Width="400" SizeToContent="Height" ResizeMode="NoResize"
  WindowStartupLocation="CenterScreen" ShowInTaskbar="True" ShowActivated="True">
- <Window.Resources>
-  <Style x:Key="DialogButtonFocus" TargetType="Border">
-   <Setter Property="CornerRadius" Value="13"/>
-   <Setter Property="BorderThickness" Value="1.5"/>
-   <Setter Property="BorderBrush" Value="Transparent"/>
-   <Style.Triggers>
-    <Trigger Property="IsKeyboardFocusWithin" Value="True">
-     <Setter Property="BorderBrush" Value="{StaticResource GlassAccent}"/>
-    </Trigger>
-   </Style.Triggers>
-  </Style>
- </Window.Resources>
- <Border Margin="12" Padding="20" CornerRadius="15" Background="{StaticResource GlassMenuSurface}"
-  BorderThickness="1" BorderBrush="{StaticResource GlassEdge}">
+ <Border Style="{StaticResource GlassDialogContent}">
   <StackPanel>
-   <TextBlock Text="Удалить страницу?" FontSize="20" FontWeight="SemiBold"/>
-   <TextBlock Margin="0,12,0,20" TextWrapping="Wrap"
-    Text="Весь текст на этой странице будет удалён. Отменить удаление нельзя."/>
+   <TextBlock Margin="0,0,0,8" TextWrapping="Wrap" Foreground="{StaticResource DialogSecondaryText}"
+    Text="Весь текст на этой странице будет удалён."/>
+   <TextBlock Margin="0,0,0,20" TextWrapping="Wrap" Foreground="{StaticResource DialogWarningText}" Text="Отменить удаление нельзя."/>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" KeyboardNavigation.TabNavigation="Cycle">
-    <Border Style="{StaticResource DialogButtonFocus}">
-     <Button x:Name="CancelButton" Content="Отмена" MinWidth="100" MinHeight="34" IsCancel="True"
-      IsDefault="True" FocusVisualStyle="{x:Null}" Click="CancelClicked"/>
-    </Border>
-    <Border Style="{StaticResource DialogButtonFocus}">
-     <Button x:Name="DeleteButton" Content="Удалить" MinWidth="100" MinHeight="34" Background="#973B48"
-      FocusVisualStyle="{x:Null}" Click="DeleteClicked"/>
-    </Border>
+    <Button x:Name="CancelButton" Content="Отмена" IsCancel="True" IsDefault="True"
+     Style="{StaticResource GlassDialogButton}" Click="CancelClicked"/>
+    <Button x:Name="DeleteButton" Content="Удалить" Style="{StaticResource GlassDialogDangerButton}" Click="DeleteClicked"/>
    </StackPanel>
   </StackPanel>
  </Border>
-</Window>
+</local:GlassDialogWindow>

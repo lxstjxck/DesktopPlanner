@@ -3,12 +3,11 @@ using System.Windows.Input;
 
 namespace DesktopPlanner.App;
 
-internal partial class NotePageDeletionWindow : Window
+internal partial class NotePageDeletionWindow : GlassDialogWindow
 {
     internal NotePageDeletionWindow()
     {
         InitializeComponent();
-        SetResourceReference(BackgroundProperty, "DialogBackground");
         ContentRendered += (_, _) => { Activate(); CancelButton.Focus(); };
     }
 

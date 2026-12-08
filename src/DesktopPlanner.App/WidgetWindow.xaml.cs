@@ -319,7 +319,9 @@ public partial class WidgetWindow : UserControl
         if (Layout.WidgetType != WidgetType.MonthTracker || !string.IsNullOrWhiteSpace(TrackerHeading.Text)) return;
         TrackerHeading.Text = Layout.TrackerTitle;
     }
-    private void OpenSettings(object sender, RoutedEventArgs e)
+    private void OpenSettings(object sender, RoutedEventArgs e) => CreateSettingsMenu((Button)sender).IsOpen = true;
+
+    internal ContextMenu CreateSettingsMenu(Button anchor)
     {
         var menu = new ContextMenu();
         var locked = new MenuItem { Header = "Закрепить положение", IsCheckable = true, IsChecked = Layout.IsPositionLocked };
@@ -348,9 +350,9 @@ public partial class WidgetWindow : UserControl
             addTracker.Click += (_, _) => AddTrackerRequested?.Invoke();
             menu.Items.Add(addTracker);
         }
-        menu.PlacementTarget = (Button)sender;
+        menu.PlacementTarget = anchor;
         menu.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = this });
-        menu.IsOpen = true;
+        return menu;
     }
     private void ChooseTrackerColor()
     {

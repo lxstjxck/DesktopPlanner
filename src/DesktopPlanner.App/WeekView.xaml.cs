@@ -235,13 +235,8 @@ public partial class WeekView : UserControl
             Grid.SetRow(description, 1); text.Children.Add(description);
         }
         var menu = new ContextMenu();
-        var edit = new MenuItem { Header = item.IsReadOnly ? "Повторы и приглашения — только просмотр" : "Редактировать…", IsEnabled = !item.IsReadOnly };
-        edit.Click += (_, _) => OpenEditor(item); menu.Items.Add(edit);
-        menu.Items.Add(CreateColorMenu(item));
-        var delete = new MenuItem { Header = "Удалить событие (задача останется)", IsEnabled = !item.IsReadOnly };
-        delete.Click += async (_, _) => { if (IsEnabled && model is not null) await model.DeleteAsync(item.Id); };
-        menu.Items.Add(delete);
-        menu.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = this });
+        block.ContextMenuOpening += (_, _) => PopulateEventMenu(menu, item);
+        menu.Opened += (_, _) => PopulateEventMenu(menu, item);
         block.ContextMenu = menu;
         var origin = new Point(); var pressed = false;
         block.PreviewMouseLeftButtonDown += (_, e) =>
@@ -286,6 +281,20 @@ public partial class WeekView : UserControl
         }
         Board.Children.Add(block);
     }
+
+    private void PopulateEventMenu(ContextMenu menu, CalendarEvent item)
+    {
+        if (menu.HasItems) return;
+        var edit = new MenuItem { Header = item.IsReadOnly ? "Повторы и приглашения — только просмотр" : "Редактировать…", IsEnabled = !item.IsReadOnly };
+        edit.Click += (_, _) => OpenEditor(item);
+        var delete = new MenuItem { Header = "Удалить событие (задача останется)", IsEnabled = !item.IsReadOnly };
+        delete.Click += async (_, _) => { if (IsEnabled && model is not null) await model.DeleteAsync(item.Id); };
+        menu.Items.Add(edit);
+        menu.Items.Add(CreateColorMenu(item));
+        menu.Items.Add(delete);
+        menu.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = this });
+    }
+
     private static bool IsThumb(DependencyObject? source)
     {
         while (source is not null) { if (source is Thumb) return true; source = VisualTreeHelper.GetParent(source); }

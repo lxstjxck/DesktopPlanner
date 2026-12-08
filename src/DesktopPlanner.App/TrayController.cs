@@ -5,10 +5,9 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Runtime.InteropServices;
-using Media = System.Windows.Media;
 namespace DesktopPlanner.App;
 
-internal sealed class TrayController : IDisposable
+internal sealed partial class TrayController : IDisposable
 {
     private readonly Forms.NotifyIcon icon;
     private readonly Icon calendarIcon = CreateIcon();
@@ -26,6 +25,7 @@ internal sealed class TrayController : IDisposable
     {
         this.widgets = widgets;
         this.deleteTracker = deleteTracker;
+        menu.SetResourceReference(FrameworkElement.StyleProperty, typeof(ContextMenu));
         menu.Items.Add(new MenuItem { Header = "DesktopPlanner", IsEnabled = false });
         menu.Items.Add(new Separator());
         menu.Items.Add(widgetMenuMarker); RefreshWidgets();
@@ -103,12 +103,16 @@ internal sealed class TrayController : IDisposable
         });
         AddAction("Сохранить и выйти", async (_, _) => await exit());
         icon = new Forms.NotifyIcon { Text = "DesktopPlanner — виджеты рабочего стола", Icon = calendarIcon, Visible = true };
-        menu.Opened += (_, _) => { if (PresentationSource.FromVisual(menu) is HwndSource source) SetForegroundWindow(source.Handle); };
+        menu.Opened += ActivateMenu;
         icon.MouseClick += (_, e) =>
         {
             if (!lifecycleBusy() && e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right)
             { menu.IsOpen = false; menu.IsOpen = true; }
         };
+    }
+    private void ActivateMenu(object sender, RoutedEventArgs e)
+    {
+        if (PresentationSource.FromVisual(menu) is HwndSource source) SetForegroundWindow(source.Handle);
     }
     public void RefreshWidgets()
     {
@@ -151,12 +155,17 @@ internal sealed class TrayController : IDisposable
         foreach (var item in menu.Items.OfType<UIElement>()) item.Visibility = Visibility.Collapsed;
 
         var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = "Удалить трекер?", FontWeight = FontWeights.SemiBold, FontSize = 15, Foreground = Media.Brushes.White });
-        content.Children.Add(new TextBlock { Text = $"«{widget.Title}» и все его отметки будут удалены.", TextWrapping = TextWrapping.Wrap, Foreground = Media.Brushes.White, Margin = new Thickness(0, 8, 0, 12) });
+        content.Children.Add(new TextBlock { Text = "Удалить трекер?", FontSize = 21,
+            FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        var warning = new TextBlock { Text = $"«{widget.Title}» и все его отметки будут удалены.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 12) };
+        warning.SetResourceReference(TextBlock.ForegroundProperty, "DialogWarningText");
+        content.Children.Add(warning);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var cancel = new Button { Content = "Отмена", MinWidth = 76 };
+        var cancel = new Button { Content = "Отмена", MinWidth = 76, IsDefault = true };
+        cancel.SetResourceReference(FrameworkElement.StyleProperty, "GlassInlineButton");
         cancel.Click += (_, e) => { e.Handled = true; HideDeleteConfirmation(); };
-        var confirm = new Button { Content = "Удалить", MinWidth = 76, Background = new Media.SolidColorBrush(Media.Color.FromRgb(151, 59, 72)) };
+        var confirm = new Button { Content = "Удалить", MinWidth = 76 };
+        confirm.SetResourceReference(FrameworkElement.StyleProperty, "GlassInlineDangerButton");
         confirm.Click += async (_, e) =>
         {
             e.Handled = true;
@@ -175,14 +184,14 @@ internal sealed class TrayController : IDisposable
         actions.Children.Add(cancel); actions.Children.Add(confirm); content.Children.Add(actions);
         var card = new Border
         {
-            Background = new Media.SolidColorBrush(Media.Color.FromArgb(238, 38, 57, 78)),
-            BorderBrush = new Media.SolidColorBrush(Media.Color.FromArgb(120, 164, 207, 244)),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14),
+            Padding = new Thickness(12),
             MinWidth = 250, MaxWidth = 320, Child = content
         };
         confirmationItem = new MenuItem { Header = card, Style = (Style)System.Windows.Application.Current.FindResource("TrayConfirmationItem") };
         menu.Items.Add(confirmationItem);
         menu.IsOpen = true;
+        menu.Dispatcher.BeginInvoke(() => { if (cancel.IsVisible) cancel.Focus(); }, System.Windows.Threading.DispatcherPriority.Input);
+        GlassMotion.Enter(content, GlassMotion.State);
     }
     private void HideDeleteConfirmation()
     {
