@@ -17,6 +17,7 @@
     <Description>Виджеты рабочего стола и локальный календарь</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="DesktopPlanner.Update.Tests" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
   </ItemGroup>

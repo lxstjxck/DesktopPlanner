@@ -45,7 +45,6 @@ public partial class App : System.Windows.Application
         if (!isolatedSmoke && UpdateHandoff.IsRunning()) { Shutdown(); return; }
         instance = new Mutex(true, isolatedSmoke ? $"Local\\DesktopPlanner.Smoke.{Environment.ProcessId}" : UpdateHandoff.InstanceMutex, out var created);
         if (!created || (!isolatedSmoke && UpdateHandoff.IsRunning())) { Shutdown(); return; }
-        _ = UpdateHandoff.CleanupAsync(e.Args);
         try
         {
             var directory = Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR")
@@ -288,7 +287,15 @@ public partial class App : System.Windows.Application
                 CompleteExit();
             }
         }
-        catch (Exception ex) { Log.Fatal(ex, "Startup failed"); if (!e.Args.Contains("--smoke-test")) MessageBox.Show(ex.ToString(), "DesktopPlanner: ошибка запуска"); Shutdown(1); }
+        catch (Exception ex) { Log.Fatal(ex, "Startup failed"); if (!e.Args.Contains("--smoke-test")) MessageBox.Show(ex.ToString(), "DesktopPlanner: ошибка запуска"); Shutdown(1); return; }
+        if (!isolatedSmoke)
+        {
+            _ = Task.Run(async () =>
+            {
+                await UpdateHandoff.CleanupAsync(e.Args);
+                UpdateHandoff.Sweep();
+            });
+        }
     }
     private static WidgetLayout CreateDefaultLayout(WidgetType type, IReadOnlyList<MonitorArea> monitors)
     {
@@ -612,11 +619,11 @@ public partial class App : System.Windows.Application
             {
                 var executable = UpdateHandoff.RequireInstalledExecutable(Environment.ProcessPath);
                 var id = Guid.NewGuid();
-                var directory = Directory.CreateDirectory(UpdateHandoff.StageDirectory(id));
-                var installer = Path.Combine(directory.FullName, GitHubUpdates.InstallerName(release.Version));
+                var installer = Path.Combine(UpdateHandoff.StageDirectory(id), GitHubUpdates.InstallerName(release.Version));
                 var handedOff = false;
                 try
                 {
+                    using var stage = new UpdateStaging(UpdateStaging.Root, id, create: true);
                     await updater.DownloadAsync(release, installer, progress, token);
                     token.ThrowIfCancellationRequested();
                     dialog.BeginHandoff();
@@ -630,11 +637,7 @@ public partial class App : System.Windows.Application
                 finally
                 {
                     dialog.EndHandoff();
-                    if (!handedOff)
-                    {
-                        UpdateHandoff.TryDelete(installer);
-                        UpdateHandoff.Cleanup(id);
-                    }
+                    if (!handedOff) UpdateStaging.Cleanup(UpdateStaging.Root, id, inUse: UpdateHandoff.IsRunning);
                 }
             });
             window.ShowDialog();

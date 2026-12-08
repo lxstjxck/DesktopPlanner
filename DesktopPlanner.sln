@@ -21,6 +21,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopPlanner.Application.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopPlanner.Infrastructure.Tests", "tests\DesktopPlanner.Infrastructure.Tests\DesktopPlanner.Infrastructure.Tests.csproj", "{52C09C40-1809-4336-B9E2-8417E36415F9}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopPlanner.Update.Tests", "tests\DesktopPlanner.Update.Tests\DesktopPlanner.Update.Tests.csproj", "{1456D878-FB89-4BC4-8E23-3AEF43181EF1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -115,6 +117,18 @@ Global
 		{52C09C40-1809-4336-B9E2-8417E36415F9}.Release|x64.Build.0 = Release|Any CPU
 		{52C09C40-1809-4336-B9E2-8417E36415F9}.Release|x86.ActiveCfg = Release|Any CPU
 		{52C09C40-1809-4336-B9E2-8417E36415F9}.Release|x86.Build.0 = Release|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Debug|x64.Build.0 = Debug|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Debug|x86.Build.0 = Debug|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Release|x64.ActiveCfg = Release|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Release|x64.Build.0 = Release|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Release|x86.ActiveCfg = Release|Any CPU
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -127,5 +141,6 @@ Global
 		{08F092FA-02E7-494A-9EB3-11B5711BA1B4} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{7DC43C9B-E2F6-481A-A6B5-97E945A0CA8B} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{52C09C40-1809-4336-B9E2-8417E36415F9} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{1456D878-FB89-4BC4-8E23-3AEF43181EF1} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal
