@@ -1,4 +1,4 @@
-# DesktopPlanner 1.1.0 — локальные виджеты Windows
+# DesktopPlanner 1.1.1 — локальные виджеты Windows
 
 DesktopPlanner хранит задачи, страницы заметок, события, отметки трекеров и настройки виджетов локально в SQLite.
 
@@ -9,8 +9,8 @@ DesktopPlanner хранит задачи, страницы заметок, со�
 
 Через значок в трее можно вернуть скрытые виджеты и выйти с сохранением. По умолчанию данные находятся в `%LOCALAPPDATA%\DesktopPlanner`. Внешние календари, включая iCloud, не синхронизируются. Подробнее о [локальных данных](docs/SYNC.md) и [установке](docs/INSTALLER.md).
 
-Для перехода с публичной версии 1.0.2 установите 1.1.0 вручную поверх существующей установки в ту же папку, без предварительной деинсталляции. В 1.1.0 команда «Проверить обновления» доступна в трее.
+Для перехода с версии 1.0.2 установите 1.1.1 вручную поверх существующей установки в ту же папку, без предварительной деинсталляции. Начиная с 1.1.0 команда «Проверить обновления» доступна в трее.
 
-[![Скачать установщик для Windows x64](https://img.shields.io/badge/Скачать_установщик-Windows_x64-4A90D9?style=for-the-badge&logo=github&logoColor=white)](https://github.com/lxstjxck/DesktopPlanner/releases/download/1.1.0/DesktopPlanner-Setup-1.1.0-win-x64.exe)
+[![Скачать установщик для Windows x64](https://img.shields.io/badge/Скачать_установщик-Windows_x64-4A90D9?style=for-the-badge&logo=github&logoColor=white)](https://github.com/lxstjxck/DesktopPlanner/releases/download/1.1.1/DesktopPlanner-Setup-1.1.1-win-x64.exe)
 
 Снимки текущей ветки и результаты проверок собраны в [аудите](AUDIT.md#доработки-8-декабря-2026-года).

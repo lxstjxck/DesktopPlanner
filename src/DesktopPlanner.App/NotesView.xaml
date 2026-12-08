@@ -60,7 +60,7 @@
     ToolTip="Предыдущая страница · Alt+←" AutomationProperties.Name="Предыдущая страница">
     <Path Data="M 7,1 L 3,5 L 7,9" Style="{StaticResource NoteNavigationIcon}"/>
    </Button>
-   <Grid x:Name="PageControls" Grid.Column="1" SizeChanged="PageControlsResized">
+   <Grid x:Name="PageControls" Grid.Column="1">
     <Border x:Name="DragHandle" Background="Transparent" Cursor="SizeWE" AutomationProperties.Name="{Binding PagePosition}"
      PreviewMouseLeftButtonDown="MouseDragStarted" PreviewMouseMove="MouseDragMoved"
      PreviewMouseLeftButtonUp="MouseDragEnded" LostMouseCapture="MouseDragLost">
@@ -93,9 +93,6 @@
       </ItemsControl.ItemTemplate>
      </ItemsControl>
     </Border>
-    <Button x:Name="OverflowHint" HorizontalAlignment="Left" VerticalAlignment="Center" Height="22"
-     Margin="2,0" Padding="4,0" FontSize="11" Background="Transparent" Content="Создать страницу"
-     Visibility="Collapsed" Command="{Binding AddPageCommand}" ToolTip="Текст выходит за видимую область"/>
    </Grid>
    <Button x:Name="NextPageButton" Grid.Column="2" Style="{StaticResource NoteNavigationButton}" Command="{Binding NextCommand}"
     ToolTip="Следующая страница · Alt+→" AutomationProperties.Name="Следующая страница">

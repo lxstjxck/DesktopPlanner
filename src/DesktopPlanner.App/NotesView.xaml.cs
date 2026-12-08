@@ -22,7 +22,7 @@ public partial class NotesView : UserControl
     private TouchDevice? touch;
     private int transition, wheelDelta, wheelDirection;
     private long wheelTime;
-    private bool wheelTurned, textOverflows;
+    private bool wheelTurned;
 
     public NotesView()
     {
@@ -262,17 +262,7 @@ public partial class NotesView : UserControl
     private void EditorScrolled(object sender, ScrollChangedEventArgs e)
     {
         if (e.OriginalSource is not ScrollViewer scroll) return;
-        textOverflows = scroll.ScrollableHeight > 1 && Editor.Text.Length > 0;
-        UpdateOverflowHint();
-    }
-
-    private void PageControlsResized(object sender, SizeChangedEventArgs e) => UpdateOverflowHint();
-
-    private void UpdateOverflowHint()
-    {
-        var showHint = textOverflows && PageControls.ActualWidth >= 132;
-        OverflowHint.Visibility = showHint ? Visibility.Visible : Visibility.Collapsed;
-        Indicators.HorizontalAlignment = showHint ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+        var textOverflows = scroll.ScrollableHeight > 1 && Editor.Text.Length > 0;
         AddPageButton.Background = textOverflows ? OverflowAccent : Brushes.Transparent;
         AddPageButton.ToolTip = textOverflows ? "Текст выходит за видимую область. Создать страницу" : "Создать страницу";
     }

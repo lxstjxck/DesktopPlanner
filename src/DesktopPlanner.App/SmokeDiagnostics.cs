@@ -43,8 +43,9 @@ internal static partial class SmokeDiagnostics
         await Task.Delay(240);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         if (view.Editor.Text != longText || view.Editor.ExtentHeight <= view.Editor.ViewportHeight
-            || view.EditorShift.X != 0 || view.Outgoing.IsVisible || view.OverflowHint.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("Notes transition, scrolling or overflow hint failed");
+            || view.EditorShift.X != 0 || view.Outgoing.IsVisible)
+            throw new InvalidOperationException("Notes transition or scrolling failed");
+        VerifyNotesOverflowControls(view);
         view.Editor.ScrollToEnd();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         if (view.Editor.VerticalOffset <= 0) throw new InvalidOperationException("The long note cannot scroll vertically");
@@ -114,6 +115,15 @@ internal static partial class SmokeDiagnostics
         if (!checkedDialog) throw new InvalidOperationException("Note deletion confirmation did not open");
     }
 
+    private static void VerifyNotesOverflowControls(NotesView view)
+    {
+        var center = view.Indicators.TranslatePoint(new Point(view.Indicators.ActualWidth / 2, 0), view.PageControls);
+        if (view.AddPageButton.Background is not SolidColorBrush brush || brush.Color != Color.FromArgb(0x50, 0x75, 0xAC, 0xED)
+            || !Equals(view.AddPageButton.ToolTip, "Текст выходит за видимую область. Создать страницу")
+            || Math.Abs(center.X - view.PageControls.ActualWidth / 2) > 1)
+            throw new InvalidOperationException("Notes overflow accent, tooltip or indicator alignment failed");
+    }
+
     private static async Task VerifyCompactNotesAsync(WidgetWindow window, NotesView view, string directory)
     {
         var (width, height, scale) = (window.Width, window.Height, window.Body.LayoutTransform);
@@ -123,6 +133,7 @@ internal static partial class SmokeDiagnostics
             window.Height = window.MinHeight;
             window.Body.LayoutTransform = new ScaleTransform(1.75, 1.75);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            VerifyNotesOverflowControls(view);
             SaveWidgetImage(window, Path.Combine(directory, "NotesCompact.png"));
             var grip = window.ResizeThumb.TransformToAncestor(window).TransformBounds(new Rect(window.ResizeThumb.RenderSize));
             var buttons = new[] { view.PreviousPageButton, view.NextPageButton, view.AddPageButton, view.DeletePageButton };
