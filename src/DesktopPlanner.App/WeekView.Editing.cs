@@ -54,11 +54,15 @@ public partial class WeekView
     {
         if (!IsEnabled || model is null || item.IsReadOnly) return;
         var editor = new EventEditor(model, item);
+        model.EditorOpen = true;
         editor.Closed += CloseEditor; EditorHost.Content = editor; EditorOverlay.Visibility = Visibility.Visible;
         GlassMotion.Enter(EditorOverlay, GlassMotion.State);
     }
     internal void CloseEditor()
-    { EditorOverlay.Visibility = Visibility.Collapsed; EditorHost.Content = null; Board.Focus(); }
+    {
+        if (model is not null) model.EditorOpen = false;
+        EditorOverlay.Visibility = Visibility.Collapsed; EditorHost.Content = null; Board.Focus();
+    }
     private async void CalendarKeys(object sender, KeyEventArgs e)
     {
         if (EditorOverlay.Visibility == Visibility.Visible)

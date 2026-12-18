@@ -134,8 +134,23 @@ public sealed class GitHubUpdatesTests
     public async Task ReportsGitHubRateLimit(HttpStatusCode status)
     {
         using var client = CreateClient(_ => new HttpResponseMessage(status));
-        var error = await Assert.ThrowsAsync<UpdateException>(() => new GitHubUpdates(client).CheckAsync(new Version(1, 0, 0), default));
+        var error = await Assert.ThrowsAsync<UpdateNetworkException>(() => new GitHubUpdates(client).CheckAsync(new Version(1, 0, 0), default));
         Assert.Contains("GitHub ограничил", error.Message);
+    }
+
+    [Fact]
+    public async Task HonorsLaterOfRetryAfterAndGitHubReset()
+    {
+        var reset = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds());
+        using var client = CreateClient(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(TimeSpan.FromMinutes(45));
+            response.Headers.Add("X-RateLimit-Reset", reset.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return response;
+        });
+        var error = await Assert.ThrowsAsync<UpdateNetworkException>(() => new GitHubUpdates(client).CheckAsync(new Version(1, 0, 0), default));
+        Assert.Equal(reset, error.RetryAfter);
     }
 
     [Fact]

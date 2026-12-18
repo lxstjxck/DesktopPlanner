@@ -11,7 +11,8 @@ internal enum NoticeTone { Information, Warning, Error }
 
 internal sealed class GlassNotice : GlassDialogWindow
 {
-    private GlassNotice(string heading, string message, NoticeTone tone, bool retry, bool modeless)
+    private GlassNotice(string heading, string message, NoticeTone tone, bool retry, bool modeless,
+        string? acceptText = null, string? cancelText = null)
     {
         Title = heading;
         Width = retry ? 460 : 420;
@@ -38,7 +39,7 @@ internal sealed class GlassNotice : GlassDialogWindow
         panel.Children.Add(details);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var dismiss = new Button { Content = retry ? "Не повторять" : "Закрыть", IsDefault = true, IsCancel = !modeless };
+        var dismiss = new Button { Content = cancelText ?? (retry ? "Не повторять" : "Закрыть"), IsDefault = true, IsCancel = !modeless };
         dismiss.SetResourceReference(StyleProperty, "GlassDialogButton");
         dismiss.Click += (_, _) =>
         {
@@ -48,7 +49,7 @@ internal sealed class GlassNotice : GlassDialogWindow
         actions.Children.Add(dismiss);
         if (retry)
         {
-            var repeat = new Button { Content = "Повторить" };
+            var repeat = new Button { Content = acceptText ?? "Повторить" };
             repeat.SetResourceReference(StyleProperty, "GlassDialogPrimaryButton");
             repeat.Click += (_, _) => DialogResult = true;
             actions.Children.Add(repeat);
@@ -74,11 +75,11 @@ internal sealed class GlassNotice : GlassDialogWindow
     };
 
     internal static bool ShowPrompt(string heading, string message, NoticeTone tone,
-        bool retry = false, string title = "DesktopPlanner — обновление")
+        bool retry = false, string title = "DesktopPlanner — обновление", string? acceptText = null, string? cancelText = null)
     {
         try
         {
-            if (CanShow()) return new GlassNotice(heading, message, tone, retry, modeless: false).ShowDialog() == true;
+            if (CanShow()) return new GlassNotice(heading, message, tone, retry, modeless: false, acceptText, cancelText).ShowDialog() == true;
         }
         catch (Exception ex) when (IsPresentationFailure(ex)) { }
         return MessageBox.Show(retry ? $"{message}\n\n{heading}" : message, title, retry ? MessageBoxButton.YesNo : MessageBoxButton.OK,

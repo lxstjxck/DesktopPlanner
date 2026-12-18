@@ -23,6 +23,8 @@ public sealed class CalendarViewModel : ObservableObject
     public string NewDescription { get => description; set => SetProperty(ref description, value); }
     public string Status { get => status; private set => SetProperty(ref status, value); }
     public bool LastOperationSucceeded { get; private set; } = true;
+    internal bool EditorOpen { get; set; }
+    internal bool OperationsPending => pending.Count != 0;
     public event Func<Task>? CalendarChanged;
     public event Action? ShowRequested;
     public CalendarEvent? NavigationTarget { get; private set; }

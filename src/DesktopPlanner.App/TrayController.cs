@@ -17,11 +17,13 @@ internal sealed partial class TrayController : IDisposable
     private MenuItem? confirmationItem;
     private bool deleteInProgress;
     internal bool LayoutOperationPending { get; private set; }
+    internal bool IsMenuOpen => menu.IsOpen;
     internal void CloseMenu() => menu.IsOpen = false;
     private readonly IReadOnlyList<WidgetWindow> widgets;
     private readonly Func<WidgetWindow, Task> deleteTracker;
     public TrayController(IReadOnlyList<WidgetWindow> widgets, Action toggleLock, Func<bool> isLocked, Action restore, Func<Task> arrange, Func<WidgetWindow, Task> deleteTracker, Func<Task> reset, Action openLogs, Func<Task> exit,
-        Func<Task> checkUpdates, Func<bool> lifecycleBusy)
+        Func<Task> checkUpdates, Func<bool> lifecycleBusy, Func<bool> automaticUpdatesEnabled,
+        Func<Task> toggleAutomaticUpdates, Func<bool> canCancelAutomaticInstall)
     {
         this.widgets = widgets;
         this.deleteTracker = deleteTracker;
@@ -94,6 +96,20 @@ internal sealed partial class TrayController : IDisposable
             await menu.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             await checkUpdates();
         });
+        var automatic = new MenuItem { Header = "Автоматически обновлять приложение", IsCheckable = true };
+        automatic.Click += async (_, _) =>
+        {
+            var wasEnabled = automaticUpdatesEnabled();
+            automatic.IsChecked = wasEnabled;
+            CloseMenu();
+            // Opt-out must cancel immediately. Only the opt-in dialog needs the popup to release activation first.
+            if (!wasEnabled)
+                await menu.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            await toggleAutomaticUpdates();
+            automatic.IsChecked = automaticUpdatesEnabled();
+        };
+        menu.Opened += (_, _) => automatic.IsChecked = automaticUpdatesEnabled();
+        menu.Items.Add(automatic);
         AddAction("Сбросить все данные…", async (_, _) =>
         {
             menu.IsOpen = false;
@@ -106,8 +122,23 @@ internal sealed partial class TrayController : IDisposable
         menu.Opened += ActivateMenu;
         icon.MouseClick += (_, e) =>
         {
-            if (!lifecycleBusy() && e.Button is Forms.MouseButtons.Left or Forms.MouseButtons.Right)
-            { menu.IsOpen = false; menu.IsOpen = true; }
+            if (e.Button is not (Forms.MouseButtons.Left or Forms.MouseButtons.Right)) return;
+            var busy = lifecycleBusy();
+            if (busy && !canCancelAutomaticInstall()) return;
+            CloseMenu();
+            if (busy)
+            {
+                var hidden = menu.Items.OfType<UIElement>().Where(item => item != automatic && item.Visibility == Visibility.Visible).ToArray();
+                foreach (var item in hidden) item.Visibility = Visibility.Collapsed;
+                RoutedEventHandler restoreItems = null!;
+                restoreItems = (_, _) =>
+                {
+                    menu.Closed -= restoreItems;
+                    foreach (var item in hidden) item.Visibility = Visibility.Visible;
+                };
+                menu.Closed += restoreItems;
+            }
+            menu.IsOpen = true;
         };
     }
     private void ActivateMenu(object sender, RoutedEventArgs e)

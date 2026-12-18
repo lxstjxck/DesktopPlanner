@@ -114,6 +114,7 @@ public partial class App : System.Windows.Application
                 }
                 CreateWidget(layout, tracker, restoredBounds[index]);
             }
+            automaticUpdateSettings = new(store);
             CreateTray();
 #if DEBUG
             _ = Dispatcher.BeginInvoke(() =>
@@ -137,6 +138,7 @@ public partial class App : System.Windows.Application
             noteTimer.Tick += async (_, _) => { noteTimer.Stop(); try { await planner.Notes.SaveAsync(); } catch (Exception ex) { ShowSaveError(ex); } };
             overlay.InteractionToggleRequested += ToggleInteraction;
             StartDisplayLayoutMonitoring();
+            if (!isolatedSmoke) await StartAutomaticUpdatesAsync(e.Args);
             Log.Information("DesktopPlanner started with {Count} widgets", widgets.Count);
             if (isolatedSmoke && e.Args.Contains("--verify-note-pages-reopen"))
             {
@@ -451,7 +453,8 @@ public partial class App : System.Windows.Application
                     foreach (var widget in widgets) await widget.FlushAsync(); QueueDesktopRefresh();
                 }
                 catch (Exception ex) { ShowSaveError(ex); }
-            }, DeleteTrackerAsync, ResetDataAsync, OpenLogs, ExitAsync, CheckUpdatesAsync, () => LifecycleBusy);
+            }, DeleteTrackerAsync, ResetDataAsync, OpenLogs, ExitAsync, CheckUpdatesAsync, () => LifecycleBusy,
+            () => automaticUpdates?.Enabled == true, ToggleAutomaticUpdatesAsync, () => automaticSaving);
         if (!overlay.RegisterShortcut(source.Handle)) tray.Notify("Ctrl+Shift+Space занято. Переключайте блокировку через трей.");
     }    private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     { handled = overlay.ProcessMessage(message, wParam); return 0; }
@@ -631,7 +634,9 @@ public partial class App : System.Windows.Application
         catch (Exception ex) { ShowSaveError(ex); }
     }
 
-    private async Task CheckUpdatesAsync()
+    private Task CheckUpdatesAsync() => automaticUpdates?.RunManualAsync(CheckManualUpdatesAsync) ?? CheckManualUpdatesAsync();
+
+    private async Task CheckManualUpdatesAsync()
     {
         if (LifecycleBusy) return;
         if (trackerChangePending)
@@ -796,6 +801,7 @@ public partial class App : System.Windows.Application
     }
     protected override void OnExit(ExitEventArgs e)
     {
+        automaticUpdates?.Dispose();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
         displayTimer.Stop(); profileTimer.Stop();
         source?.RemoveHook(WindowMessage); source?.Dispose(); tray?.Dispose(); noteTimer.Stop(); desktopTimer.Stop();

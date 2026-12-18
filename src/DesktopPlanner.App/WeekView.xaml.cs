@@ -46,6 +46,7 @@ public partial class WeekView : UserControl
             if (model is not null)
             {
                 if (IsEnabled) _ = model.SaveViewportAsync();
+                model.EditorOpen = false;
                 model.PropertyChanged -= ModelChanged;
             }
             model = null;
@@ -57,9 +58,17 @@ public partial class WeekView : UserControl
     }
     private void AttachModel()
     {
-        if (model is not null) model.PropertyChanged -= ModelChanged;
+        if (model is not null)
+        {
+            model.EditorOpen = false;
+            model.PropertyChanged -= ModelChanged;
+        }
         model = DataContext as CalendarViewModel;
-        if (model is not null) model.PropertyChanged += ModelChanged;
+        if (model is not null)
+        {
+            model.EditorOpen = EditorOverlay.Visibility == Visibility.Visible;
+            model.PropertyChanged += ModelChanged;
+        }
         InvalidateCalendar();
     }
     private void ModelChanged(object? sender, PropertyChangedEventArgs e)

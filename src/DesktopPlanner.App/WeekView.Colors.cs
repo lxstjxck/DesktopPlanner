@@ -37,10 +37,9 @@ public partial class WeekView
             if (!IsEnabled || calendar is null || owner is null) return;
             var color = ParseEventColor(item.ColorHex);
             using var picker = new Forms.ColorDialog { FullOpen = true, Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B) };
-            if (picker.ShowDialog(new ColorPickerOwner(new WindowInteropHelper(owner).Handle)) == Forms.DialogResult.OK && IsEnabled)
+            if (new ColorPickerOwner(new WindowInteropHelper(owner).Handle).ShowDialog(picker) == Forms.DialogResult.OK && IsEnabled)
                 await calendar.SetColorAsync(item.Id, $"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}");
         };
         menu.Items.Add(custom); return menu;
     }
-    private sealed record ColorPickerOwner(nint Handle) : Forms.IWin32Window;
 }

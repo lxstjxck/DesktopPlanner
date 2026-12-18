@@ -25,7 +25,12 @@ public sealed class UpdateRelease
 
 internal sealed record UpdateAsset(Uri Url, long Size, string Sha256);
 
-public sealed class UpdateException(string message) : Exception(message);
+public class UpdateException(string message) : Exception(message);
+
+public sealed class UpdateNetworkException(string message, DateTimeOffset? retryAfter = null) : UpdateException(message)
+{
+    public DateTimeOffset? RetryAfter { get; } = retryAfter;
+}
 
 public sealed partial class GitHubUpdates
 {
@@ -96,7 +101,7 @@ public sealed partial class GitHubUpdates
         return new UpdateAsset(new Uri(url), size, digest[7..]);
     }
 
-    public async Task DownloadAsync(UpdateRelease release, string destination, IProgress<int> progress,
+    public async Task DownloadAsync(UpdateRelease release, string destination, IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -162,7 +167,20 @@ public sealed partial class GitHubUpdates
     private static void EnsureSuccess(HttpResponseMessage response)
     {
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-            throw new UpdateException("GitHub ограничил доступ к обновлениям. Повторите попытку позже.");
+        {
+            var now = DateTimeOffset.UtcNow;
+            var retry = response.Headers.RetryAfter;
+            var retryAt = retry?.Date ?? (retry?.Delta is { } delta && delta <= DateTimeOffset.MaxValue - now ? now + delta : now);
+            if (response.Headers.TryGetValues("X-RateLimit-Reset", out var resets)
+                && long.TryParse(resets.FirstOrDefault(), out var epoch) && epoch is > 0 and <= 253402300799)
+            {
+                var reset = DateTimeOffset.FromUnixTimeSeconds(epoch);
+                if (reset > retryAt) retryAt = reset;
+            }
+            throw new UpdateNetworkException("GitHub ограничил доступ к обновлениям. Повторите попытку позже.", retryAt);
+        }
+        if (response.StatusCode == HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500)
+            throw new UpdateNetworkException($"GitHub вернул ошибку HTTP {(int)response.StatusCode}. Повторите попытку позже.");
         if (response.StatusCode != HttpStatusCode.OK)
             throw new UpdateException($"GitHub вернул ошибку HTTP {(int)response.StatusCode}. Повторите попытку позже.");
     }

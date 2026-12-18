@@ -15,6 +15,7 @@ public sealed class PlannerViewModel : ObservableObject
     private readonly Dictionary<(WidgetType Widget, string Operation, Guid? Item), string> saveErrors = [];
     private readonly HashSet<Task> pending = [];
     private readonly HashSet<Task> pendingRenames = [];
+    internal bool WritesPending => pending.Count != 0 || pendingRenames.Count != 0;
     private readonly SemaphoreSlim reorderGate = new(1, 1);
     public ObservableCollection<TaskItem> Todo { get; } = [];
     public ObservableCollection<TaskItem> Completed { get; } = [];

@@ -1,6 +1,7 @@
 param(
     [string]$CompilerPath,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$SourceRef = 'HEAD'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -20,8 +21,8 @@ $work = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $source = Join-Path $work 'source'
 $kit = (New-Item -ItemType Directory -Path (Join-Path $work 'kit')).FullName
 $archive = Join-Path $work 'source.zip'
-& git -C $root archive --format=zip "--output=$archive" HEAD -- src installer scripts/Build-Installer.ps1 Directory.Build.props global.json NuGet.Config
-if ($LASTEXITCODE -ne 0) { throw 'Could not archive committed source.' }
+& git -C $root archive --format=zip "--output=$archive" $SourceRef -- src installer scripts/Build-Installer.ps1 Directory.Build.props global.json NuGet.Config
+if ($LASTEXITCODE -ne 0) { throw 'Could not archive A09 source.' }
 Expand-Archive -LiteralPath $archive -DestinationPath $source
 
 # Only this disposable source tree gets the local HTTP handler and Inno hooks.
@@ -67,6 +68,15 @@ $startup = @'
         }
 '@
 Set-FixtureSource 'src/DesktopPlanner.App/App.xaml.cs' '        base.OnStartup(e);' $startup
+
+$app = 'src/DesktopPlanner.App'
+Copy-Item -LiteralPath (Join-Path $fixtures 'AutomaticUpdateHarness.cs') -Destination (Join-Path $source $app)
+Set-FixtureSource "$app/App.AutomaticUpdates.cs" 'ex => Log.Warning(ex, "Automatic update failed"));' 'ex => Log.Warning(ex, "Automatic update failed"), A09WaitAsync);'
+Set-FixtureSource "$app/App.AutomaticUpdates.cs" 'WindowsUpdateSafety.IsIdleFor(AutomaticUpdateIdle)' 'A09IsIdle()'
+Set-FixtureSource "$app/App.AutomaticUpdates.cs" 'try { automaticUpdates.SetEnabled(await automaticUpdateSettings.IsEnabledAsync()); }' 'try { automaticUpdates.SetEnabled(await automaticUpdateSettings.IsEnabledAsync()); StartA09Driver(); }'
+Set-FixtureSource "$app/App.AutomaticUpdates.cs" 'var lastAttempt = await automaticUpdateSettings.LastAttemptAsync();' 'var lastAttempt = await automaticUpdateSettings.LastAttemptAsync(); A09Write("a09-checks", Environment.ProcessId + "\n");'
+Set-FixtureSource "$app/App.AutomaticUpdates.cs" 'return staged;' 'A09Write("a09-verified", Environment.ProcessId + "\n"); return staged;'
+Copy-Item -LiteralPath (Join-Path $fixtures 'Test-AutomaticUpdate.ps1') -Destination $kit
 
 foreach ($version in '1.0.2', '1.0.3') {
     & (Join-Path $source 'scripts/Build-Installer.ps1') -Version $version -CompilerPath $CompilerPath

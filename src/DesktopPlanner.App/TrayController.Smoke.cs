@@ -25,6 +25,9 @@ internal sealed partial class TrayController
             await Task.Delay(220);
             if (!menu.IsVisible || menu.Template?.FindName("MenuSurface", menu) is not Border)
                 throw new InvalidOperationException($"Tray menu did not open with the glass template: open={menu.IsOpen}, visible={menu.IsVisible}.");
+            var manual = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Проверить обновления"));
+            if (menu.Items[menu.Items.IndexOf(manual) + 1] is not MenuItem { IsCheckable: true, IsChecked: false, Header: "Автоматически обновлять приложение" })
+                throw new InvalidOperationException("The automatic update item was missing or enabled by default.");
             SmokeDiagnostics.SaveVisualImage(menu, Path.Combine(directory, "tray-menu.png"));
             ShowDeleteConfirmation(tracker);
             await Task.Delay(220);

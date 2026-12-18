@@ -8,13 +8,21 @@ end;
 
 <event('PrepareToInstall')>
 function A09PrepareToInstall(var NeedsRestart: Boolean): String;
-var Root, HoldFile: String;
-    Attempts: Integer;
+var Root, HoldFile, Flags: String;
+    Attempts, I: Integer;
 begin
   Result := '';
   if IsManualSetup then Exit;
 
   Root := AddBackslash(GetEnv('DESKTOPPLANNER_A09_FIXTURE'));
+  if FileExists(Root + 'a09-auto') then
+  begin
+    Flags := '';
+    for I := 1 to ParamCount do
+      if (CompareText(ParamStr(I), '/VERYSILENT') = 0) or (CompareText(ParamStr(I), '/NORESTART') = 0) then
+        Flags := Flags + ParamStr(I) + ' ';
+    SaveStringToFile(Root + 'a09-attempts', Flags + #13#10, True);
+  end;
   if FileExists(Root + 'a09-fail') then
   begin
     Log('A09: rejecting the installation on request.');

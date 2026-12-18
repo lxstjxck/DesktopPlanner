@@ -7,6 +7,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DesktopPlanner.Domain;
 using DesktopPlanner.Application;
+using DesktopPlanner.Infrastructure;
 namespace DesktopPlanner.App;
 
 internal static partial class SmokeDiagnostics
@@ -314,7 +315,10 @@ internal static partial class SmokeDiagnostics
             else { timer.Stop(); window.Close(); app.Shutdown(); }
         };
         window.Show(); window.Hide(); window.Show(); window.Activate();
-        File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR")!, "fixture-state.txt"), $"visible={window.IsVisible}, active={window.IsActive}, bounds={window.Left},{window.Top},{window.ActualWidth},{window.ActualHeight}");
+        var statePath = Path.Combine(Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR")!, "fixture-state.txt");
+        File.WriteAllText(statePath + ".tmp",
+            $"visible={window.IsVisible}, active={window.IsActive}, bounds={window.Left},{window.Top},{window.ActualWidth},{window.ActualHeight}, updateBlocked={WindowsUpdateSafety.IsFullscreenOrPresenting()}");
+        File.Move(statePath + ".tmp", statePath);
         timer.Start();
     }
     public static async Task RunDesktopProbeAsync(Action<int, int> verify)
@@ -322,7 +326,14 @@ internal static partial class SmokeDiagnostics
         var start = new ProcessStartInfo(Environment.ProcessPath!, "--fullscreen-fixture")
         { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
         using var fixture = Process.Start(start) ?? throw new InvalidOperationException("Cannot start desktop fixture");
-        await Task.Delay(1100); verify(fixture.Id, 0);
+        var statePath = Path.Combine(Environment.GetEnvironmentVariable("DESKTOPPLANNER_DATA_DIR")!, "fixture-state.txt");
+        var startup = Stopwatch.StartNew();
+        while (!File.Exists(statePath) && !fixture.HasExited && startup.Elapsed < TimeSpan.FromSeconds(8))
+            await Task.Delay(50);
+        if (!File.Exists(statePath)) throw new InvalidOperationException("The fullscreen fixture did not report readiness");
+        if (!File.ReadAllText(statePath).Contains("updateBlocked=True", StringComparison.Ordinal))
+            throw new InvalidOperationException("A fullscreen window did not block automatic installation");
+        verify(fixture.Id, 0);
         await Task.Delay(2100); verify(fixture.Id, 1);
         await Task.Delay(2100); verify(fixture.Id, 2);
         await fixture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
@@ -342,14 +353,16 @@ internal static partial class SmokeDiagnostics
         var calendar = (CalendarViewModel)view.DataContext;
         var week = calendar.WeekStart;
         var ids = calendar.Events.Select(item => item.Id).Order().ToArray();
-        var next = (System.Windows.Controls.Button)view.FindName("NextButton");
-        next.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        await Task.Delay(65);
+        var navigation = view.NavigateWeekAsync(1);
+        // Request again while the first operation owns the guard, even when animations are disabled.
+        if (!navigation.IsCompleted) await view.NavigateWeekAsync(1);
         var shift = (TranslateTransform)view.FindName("PageShift");
-        if (SystemParameters.ClientAreaAnimation && shift.X >= 0) throw new InvalidOperationException("Week slide did not start to the left");
-        // A repeated request during the transition must not skip a second week.
-        await view.NavigateWeekAsync(1);
-        await Task.Delay(600);
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            await Task.Delay(65);
+            if (shift.X >= 0) throw new InvalidOperationException("Week slide did not start to the left");
+        }
+        await navigation;
         if (calendar.WeekStart != week.AddDays(7)) throw new InvalidOperationException("Week navigation skipped or failed");
         await view.NavigateWeekAsync(-1);
         await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

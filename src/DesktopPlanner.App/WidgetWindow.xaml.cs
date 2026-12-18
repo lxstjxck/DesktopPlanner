@@ -361,13 +361,12 @@ public partial class WidgetWindow : UserControl
         {
             var color = (Color)ColorConverter.ConvertFromString(Layout.TrackerColorHex);
             using var picker = new Forms.ColorDialog { FullOpen = true, Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B) };
-            if (picker.ShowDialog(new ColorPickerOwner(Handle)) != Forms.DialogResult.OK || !IsEnabled) return;
+            if (new ColorPickerOwner(Handle).ShowDialog(picker) != Forms.DialogResult.OK || !IsEnabled) return;
             Layout.TrackerColorHex = $"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}";
             monthTracker.SetColor(Layout.TrackerColorHex); ScheduleSave();
         }
         catch (Exception ex) { SaveFailed?.Invoke(ex); }
     }
-    private sealed record ColorPickerOwner(nint Handle) : Forms.IWin32Window;
 }
 
 

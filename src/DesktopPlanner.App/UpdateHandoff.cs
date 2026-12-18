@@ -15,6 +15,8 @@ internal static class UpdateHandoff
 {
     internal const string Mode = "--apply-update";
     internal const string CleanupMode = "--cleanup-update";
+    internal const string Automatic = "--automatic";
+    internal const string AutomaticFailure = "--automatic-update-failed";
     internal const string InstanceMutex = @"Local\DesktopPlanner.Foundation";
     private const string UpdateMutex = @"Local\DesktopPlanner.Update";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{22D96EC1-E9A3-4B38-A60E-FB562BC5DF38}_is1";
@@ -52,35 +54,55 @@ internal static class UpdateHandoff
 
     internal static string StageDirectory(Guid id) => UpdateStaging.DirectoryFor(UpdateStaging.Root, id);
 
-    internal static async Task StartAsync(Guid id, string executable, UpdateRelease release)
+    internal static async Task StartAsync(Guid id, string executable, UpdateRelease release,
+        CancellationToken token = default, Func<Task>? beforeAutomaticCommit = null, Action? verifyAutomaticCommit = null)
     {
         if (SetupIsRunning()) throw new UpdateException("Установщик DesktopPlanner уже работает.");
         var helper = Path.Combine(StageDirectory(id), UpdateStaging.HelperName);
         using var source = File.OpenRead(executable);
         await using (var target = new FileStream(helper, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
-            await source.CopyToAsync(target);
+            await source.CopyToAsync(target, token);
         using var launchFile = UpdateStaging.OpenVerifiedFile(helper);
         source.Position = 0;
-        var sourceHash = await SHA256.HashDataAsync(source);
-        var helperHash = await SHA256.HashDataAsync(launchFile);
+        var sourceHash = await SHA256.HashDataAsync(source, token);
+        var helperHash = await SHA256.HashDataAsync(launchFile, token);
         if (!CryptographicOperations.FixedTimeEquals(sourceHash, helperHash))
             throw new UpdateException("Файл помощника обновления изменился.");
 
+        token.ThrowIfCancellationRequested();
         using var pipe = new NamedPipeServerStream(PipeName(id), PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using var child = Start(helper, Mode, id.ToString("N"), Environment.ProcessId.ToString(),
-            release.Version.ToString(3), release.InstallerSha256);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await pipe.WaitForConnectionAsync(timeout.Token);
-        if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var clientId) || clientId != child.Id)
-            throw new UpdateException("Не удалось подтвердить процесс обновления DesktopPlanner.");
-        await ReceiveAsync(pipe, timeout.Token);
-        await pipe.WriteAsync(new byte[] { 1 }, timeout.Token);
+        string[] args = [Mode, id.ToString("N"), Environment.ProcessId.ToString(), release.Version.ToString(3), release.InstallerSha256];
+        if (beforeAutomaticCommit is not null) args = [.. args, Automatic];
+        using var child = Start(helper, args);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var clientId) || clientId != child.Id)
+                throw new UpdateException("Не удалось подтвердить процесс обновления DesktopPlanner.");
+            await ReceiveAsync(pipe, timeout.Token);
+            if (beforeAutomaticCommit is not null) await beforeAutomaticCommit();
+            timeout.Token.ThrowIfCancellationRequested();
+            verifyAutomaticCommit?.Invoke();
+            // The one-byte acknowledgement commits the handoff. Do not cancel after sending it.
+            await pipe.WriteAsync(new byte[] { 1 }, CancellationToken.None);
+        }
+        catch when (beforeAutomaticCommit is not null)
+        {
+            pipe.Dispose();
+            using var childExit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await child.WaitForExitAsync(childExit.Token); }
+            catch (OperationCanceledException) { }
+            throw;
+        }
     }
 
     internal static async Task<int> RunAsync(string[] args)
     {
-        if (args.Length != 5 || !Guid.TryParseExact(args[1], "N", out var id)
+        var automatic = args is [_, _, _, _, _, Automatic];
+        if ((!automatic && args.Length != 5) || !Guid.TryParseExact(args[1], "N", out var id)
             || !int.TryParse(args[2], out var parentId) || !Version.TryParse(args[3], out var version)
             || version.Build < 0 || version.Revision >= 0
             || !string.Equals(Environment.ProcessPath, Path.Combine(StageDirectory(id), UpdateStaging.HelperName), StringComparison.OrdinalIgnoreCase))
@@ -122,7 +144,7 @@ internal static class UpdateHandoff
             await parent.WaitForExitAsync(exitTimeout.Token);
             parentExited = true;
 
-            installed = await InstallWithRetryAsync(installerPath, executable, version, log);
+            installed = await InstallWithRetryAsync(installerPath, executable, version, log, automatic);
         }
         catch (Exception ex) when (ex is UpdateException or InvalidOperationException or OperationCanceledException
             or IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
@@ -139,7 +161,7 @@ internal static class UpdateHandoff
         using var diagnostics = log;
         if (!parentExited)
         {
-            if (committed && failure is not null)
+            if (!automatic && committed && failure is not null)
                 GlassNotice.ShowPrompt("Обновление прервано", failure, NoticeTone.Warning);
             return 1;
         }
@@ -147,13 +169,14 @@ internal static class UpdateHandoff
         try
         {
             if (SetupIsRunning()) throw new UpdateException("Установщик DesktopPlanner ещё работает.");
-            using var restarted = installed
-                ? Start(executable!, CleanupMode, id.ToString("N"), Environment.ProcessId.ToString())
-                : Start(executable!);
+            string[] restart = installed ? [CleanupMode, id.ToString("N"), Environment.ProcessId.ToString()] : [];
+            if (automatic) restart = installed ? [.. restart, Automatic] : [AutomaticFailure];
+            using var restarted = Start(executable!, restart);
             Note(log, "Restart launched.");
             var exit = restarted.WaitForExitAsync();
             if (await Task.WhenAny(exit, Task.Delay(TimeSpan.FromSeconds(3))) == exit && !MutexExists(InstanceMutex))
                 throw new UpdateException($"DesktopPlanner завершился при запуске (код {restarted.ExitCode}).");
+            if (automatic) return installed ? 0 : 1;
         }
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or UpdateException)
         {
@@ -165,7 +188,7 @@ internal static class UpdateHandoff
         return 1;
     }
 
-    private static async Task<bool> InstallWithRetryAsync(string installer, string executable, Version version, StreamWriter log)
+    private static async Task<bool> InstallWithRetryAsync(string installer, string executable, Version version, StreamWriter log, bool automatic)
     {
         var directory = Path.GetDirectoryName(executable)!;
         var attempt = 0;
@@ -191,14 +214,16 @@ internal static class UpdateHandoff
                 }
                 catch (FileNotFoundException) { }
 
-                var exitCode = await UpdateInstaller.RunAsync(installer,
-                    ["/SP-", "/SILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/DESKTOPPLANNERUPDATE=1",
-                        $"/DIR={directory}", $"/LOG={setupLog}"],
+                string[] arguments = ["/SP-", automatic ? "/VERYSILENT" : "/SILENT", "/NORESTART", "/SUPPRESSMSGBOXES",
+                    "/DESKTOPPLANNERUPDATE=1", $"/DIR={directory}", $"/LOG={setupLog}"];
+                if (automatic) arguments = [.. arguments, "/RESTARTEXITCODE=3010"];
+                var exitCode = await UpdateInstaller.RunAsync(installer, arguments,
                     () =>
                     {
                         Note(log, "Setup exceeds the two-minute warning threshold; still waiting.");
-                        waitingNotice = GlassNotice.ShowWaiting(
-                            "Установка идёт дольше обычного. DesktopPlanner дождётся её завершения. Не запускайте второй установщик.");
+                        if (!automatic)
+                            waitingNotice = GlassNotice.ShowWaiting(
+                                "Установка идёт дольше обычного. DesktopPlanner дождётся её завершения. Не запускайте второй установщик.");
                     });
                 Note(log, $"Setup exited with code {exitCode}.");
                 if (exitCode != 0)
@@ -214,14 +239,15 @@ internal static class UpdateHandoff
                 error = "Не удалось запустить установщик или проверить результат установки.";
             }
             finally { if (waitingNotice?.IsVisible == true) waitingNotice.Close(); }
+            Note(log, error);
             return error;
-        }, error => GlassNotice.ShowPrompt("Повторить установку?", error, NoticeTone.Warning, retry: true),
+        }, error => !automatic && GlassNotice.ShowPrompt("Повторить установку?", error, NoticeTone.Warning, retry: true),
             retry => Note(log, retry ? "Retry accepted." : "Retry declined."));
     }
 
     internal static async Task CleanupAsync(string[] args)
     {
-        if (args.Length != 3 || args[0] != CleanupMode || !Guid.TryParseExact(args[1], "N", out var id)
+        if ((args.Length != 3 && args is not [CleanupMode, _, _, Automatic]) || args[0] != CleanupMode || !Guid.TryParseExact(args[1], "N", out var id)
             || !int.TryParse(args[2], out var helperId)) return;
         try
         {

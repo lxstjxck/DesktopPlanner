@@ -1,14 +1,17 @@
-param([switch]$Fullscreen, [switch]$DesktopInput, [switch]$SkipUpdateDialog)
+param([switch]$Fullscreen, [switch]$DesktopInput, [switch]$SkipUpdateDialog, [string]$ExecutablePath)
 $ErrorActionPreference = 'Stop'
+$executable = if ($ExecutablePath) { (Resolve-Path -LiteralPath $ExecutablePath).Path }
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
 $previousDataDirectory = $env:DESKTOPPLANNER_DATA_DIR
 try {
     $smokeBuild = Join-Path $projectRoot '.data/smoke-build'
-    dotnet build src/DesktopPlanner.App --no-restore --output $smokeBuild
-    if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+    if (!$executable) {
+        dotnet build src/DesktopPlanner.App --no-restore --output $smokeBuild
+        if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+        $executable = Join-Path $smokeBuild 'DesktopPlanner.App.exe'
+    }
     $env:DESKTOPPLANNER_DATA_DIR = Join-Path $projectRoot ('.data/smoke-' + [Guid]::NewGuid().ToString('N'))
-    $executable = Join-Path $smokeBuild 'DesktopPlanner.App.exe'
     $arguments = if ($Fullscreen) { @('--smoke-test', '--fullscreen-smoke') } else { @('--smoke-test') }
     if ($DesktopInput) { $arguments += '--desktop-input-smoke' }
     if ($SkipUpdateDialog) { $arguments += '--skip-update-dialog' }
